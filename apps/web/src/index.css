@@ -37,3 +37,55 @@
 .animate-float-slow {
   animation: float-slow 3s ease-in-out infinite;
 }
+
+@keyframes podium-rise {
+  0% {
+    opacity: 0;
+    transform: translateY(48px) scale(0.9);
+  }
+  65% {
+    opacity: 1;
+    transform: translateY(-6px) scale(1.03);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes confetti-fall {
+  0% {
+    opacity: 1;
+    transform: translateY(-10vh) rotate(0deg);
+  }
+  85% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(95vh) rotate(640deg);
+  }
+}
+
+@keyframes crown-bounce {
+  0%,
+  100% {
+    transform: translateY(0) rotate(-4deg);
+  }
+  50% {
+    transform: translateY(-7px) rotate(4deg);
+  }
+}
+
+.animate-podium-rise {
+  animation: podium-rise 0.7s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-confetti-fall {
+  animation: confetti-fall var(--duration, 3.2s) ease-in var(--delay, 0s) forwards;
+}
+
+.animate-crown-bounce {
+  animation: crown-bounce 1.8s ease-in-out infinite;
+}
+

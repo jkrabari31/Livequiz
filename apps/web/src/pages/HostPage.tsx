@@ -10,7 +10,6 @@ import {
   EyeOff,
   Trophy,
   ArrowRight,
-  Download,
   Home,
   X,
   CheckCircle2,
@@ -19,6 +18,8 @@ import {
   Wifi,
   WifiOff,
   BarChart3,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import type {
   ClientToServerMessage,
@@ -28,6 +29,8 @@ import type {
 } from "@panquiz/shared";
 import { downloadStandingsCsv, getRoomWsUrl } from "../lib/api";
 import { getHostToken, OPTION_STYLES } from "../lib/constants";
+import { quizAudio } from "../lib/audio";
+import { FinalPodium } from "../components/FinalPodium";
 import { useCountdown } from "../hooks/useCountdown";
 
 export function HostPage() {
@@ -39,6 +42,9 @@ export function HostPage() {
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
+  const [soundMuted, setSoundMuted] = useState(false);
+  const lastTickRef = useRef<number | null>(null);
+  const prevPhaseRef = useRef<string | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
@@ -193,6 +199,54 @@ export function HostPage() {
     state?.phase === "question"
   );
 
+  // Clean up audio on unmount
+  useEffect(() => {
+    return () => {
+      quizAudio.stopAll();
+    };
+  }, []);
+
+  // Lobby background music & reveal chime
+  useEffect(() => {
+    if (!state) return;
+    if (state.phase === "lobby" && !soundMuted) {
+      quizAudio.startLobbyMusic();
+    } else {
+      quizAudio.stopLobbyMusic();
+    }
+
+    if (prevPhaseRef.current === "question" && state.phase === "reveal" && !soundMuted) {
+      quizAudio.playRevealChime();
+    }
+    prevPhaseRef.current = state.phase;
+  }, [state?.phase, soundMuted, state]);
+
+  // Countdown tick during last 5 seconds of each question
+  useEffect(() => {
+    if (state?.phase !== "question" || soundMuted) {
+      lastTickRef.current = null;
+      return;
+    }
+    if (countdown.remainingSec > 0 && countdown.remainingSec <= 5) {
+      if (lastTickRef.current !== countdown.remainingSec) {
+        lastTickRef.current = countdown.remainingSec;
+        quizAudio.playTick(countdown.remainingSec <= 2);
+      }
+    }
+  }, [state?.phase, countdown.remainingSec, soundMuted]);
+
+  const toggleSound = () => {
+    const nextMuted = !soundMuted;
+    setSoundMuted(nextMuted);
+    quizAudio.setMuted(nextMuted);
+    if (!nextMuted) {
+      quizAudio.unlock();
+      if (state?.phase === "lobby") {
+        quizAudio.startLobbyMusic();
+      }
+    }
+  };
+
   const copyJoinLink = async () => {
     try {
       await navigator.clipboard.writeText(joinUrl);
@@ -265,6 +319,18 @@ export function HostPage() {
           </div>
 
           <div className="flex items-center gap-2.5">
+            <button
+              onClick={toggleSound}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+                soundMuted
+                  ? "border-slate-200 bg-slate-100 text-slate-500 hover:text-slate-800"
+                  : "border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100"
+              }`}
+              title={soundMuted ? "Unmute sound & music" : "Mute sound & music"}
+            >
+              {soundMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+              <span className="hidden sm:inline">{soundMuted ? "Muted" : "Sound"}</span>
+            </button>
             <div className="flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-800">
               <Users className="h-3.5 w-3.5 text-emerald-600" />
               <span>{state.connectedCount}</span>
@@ -335,7 +401,10 @@ export function HostPage() {
                 </div>
 
                 <button
-                  onClick={() => send({ type: "START_QUIZ" })}
+                  onClick={() => {
+                    quizAudio.unlock();
+                    send({ type: "START_QUIZ" });
+                  }}
                   disabled={state.totalQuestions === 0}
                   className="inline-flex cursor-pointer items-center gap-2 rounded-2xl bg-emerald-600 px-7 py-3.5 text-base font-bold text-white shadow-sm transition hover:bg-emerald-700 active:scale-[0.98] disabled:opacity-50"
                 >
@@ -642,77 +711,16 @@ export function HostPage() {
           </div>
         )}
 
-        {/* ---------- ENDED / PODIUM ---------- */}
+        {/* ---------- ENDED / ANIMATED PODIUM ---------- */}
         {state.phase === "ended" && (
-          <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-8">
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <div>
-                <div className="text-xs font-bold uppercase tracking-widest text-amber-600">
-                  Final Results
-                </div>
-                <h2 className="text-3xl font-extrabold text-slate-900">{state.quizTitle}</h2>
-              </div>
-              <div className="flex items-center gap-2.5">
-                <button
-                  onClick={() =>
-                    downloadStandingsCsv(state.quizTitle, state.code, state.finalStandings)
-                  }
-                  className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-800 hover:bg-slate-50"
-                >
-                  <Download className="h-4 w-4" />
-                  Export CSV
-                </button>
-                <button
-                  onClick={() => navigate("/")}
-                  className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-indigo-700"
-                >
-                  <Home className="h-4 w-4" />
-                  Home
-                </button>
-              </div>
-            </div>
-
-            {state.finalStandings.length > 0 && (
-              <div className="grid grid-cols-3 items-end gap-3 pt-4 sm:gap-5">
-                {[state.finalStandings[1], state.finalStandings[0], state.finalStandings[2]].map(
-                  (entry, colIdx) => {
-                    if (!entry) return <div key={colIdx} />;
-                    const place = colIdx === 1 ? 1 : colIdx === 0 ? 2 : 3;
-                    const heightClass =
-                      place === 1 ? "h-44 sm:h-52" : place === 2 ? "h-36 sm:h-40" : "h-28 sm:h-32";
-                    const colorClass =
-                      place === 1
-                        ? "from-amber-300 to-amber-500 text-slate-900"
-                        : place === 2
-                          ? "from-slate-200 to-slate-400 text-slate-900"
-                          : "from-orange-300 to-orange-500 text-white";
-                    return (
-                      <div key={entry.playerId} className="animate-pop-in flex flex-col items-center">
-                        <div className="mb-1.5 truncate text-center text-sm font-extrabold text-slate-900 sm:text-lg">
-                          {entry.name}
-                        </div>
-                        <div className="mb-2 text-xs font-bold text-indigo-600 sm:text-sm">
-                          {entry.score.toLocaleString()} pts
-                        </div>
-                        <div
-                          className={`flex w-full items-center justify-center rounded-t-3xl bg-gradient-to-b ${colorClass} ${heightClass} text-4xl font-black shadow-md sm:text-5xl`}
-                        >
-                          {place}
-                        </div>
-                      </div>
-                    );
-                  }
-                )}
-              </div>
-            )}
-
-            <div>
-              <h3 className="mb-3 text-sm font-bold uppercase tracking-wider text-slate-500">
-                All Results ({state.finalStandings.length} players)
-              </h3>
-              <LeaderboardList entries={state.finalStandings} />
-            </div>
-          </div>
+          <FinalPodium
+            quizTitle={state.quizTitle}
+            standings={state.finalStandings}
+            onExportCsv={() =>
+              downloadStandingsCsv(state.quizTitle, state.code, state.finalStandings)
+            }
+            onGoHome={() => navigate("/")}
+          />
         )}
       </main>
 
