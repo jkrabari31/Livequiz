@@ -1,0 +1,21 @@
+{
+  "name": "@panquiz/api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --port 8787 --ip 0.0.0.0",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "db:migrate:local": "wrangler d1 migrations apply panquiz-db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply panquiz-db --remote"
+  },
+  "dependencies": {
+    "@panquiz/shared": "*"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250410.0",
+    "typescript": "^5.8.2",
+    "wrangler": "^4.14.0"
+  }
+}

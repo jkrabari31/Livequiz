@@ -1,0 +1,17 @@
+name = "panquiz-api"
+main = "src/index.ts"
+compatibility_date = "2025-04-01"
+
+[durable_objects]
+bindings = [
+  { name = "QUIZ_ROOM", class_name = "QuizRoom" }
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["QuizRoom"]
+
+[[d1_databases]]
+binding = "panquiz_db"
+database_name = "panquiz-db"
+database_id = "3bbb0762-e013-424d-a3f8-ca9c80ea084f"
