@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
   ArrowLeft,
@@ -10,9 +10,12 @@ import {
   Loader2,
   Clock,
   Award,
+  Upload,
+  Download,
 } from "lucide-react";
 import { validateQuizInput, type QuizQuestion } from "@panquiz/shared";
 import { api } from "../lib/api";
+import { downloadSampleQuizCsv, parseQuestionsCsv } from "../lib/csv";
 import { OPTION_STYLES, saveHostToken } from "../lib/constants";
 
 function makeEmptyQuestion(index: number): QuizQuestion {
@@ -38,6 +41,45 @@ export function QuizEditorPage() {
   const [loading, setLoading] = useState(isEditing);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [importNotice, setImportNotice] = useState<{
+    message: string;
+    warnings: string[];
+  } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleCsvFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    setError("");
+    setImportNotice(null);
+
+    try {
+      const text = await file.text();
+      const { questions: imported, errors } = parseQuestionsCsv(text);
+
+      if (imported.length === 0) {
+        setError(errors[0] ?? "No valid questions found in this CSV file.");
+        return;
+      }
+
+      setQuestions((prev) => {
+        const isSingleBlank =
+          prev.length === 1 &&
+          !prev[0].prompt.trim() &&
+          prev[0].options.every((o) => !o.trim());
+        return isSingleBlank ? imported : [...prev, ...imported];
+      });
+
+      setImportNotice({
+        message: `Imported ${imported.length} ${imported.length === 1 ? "question" : "questions"} from ${file.name}.`,
+        warnings: errors,
+      });
+    } catch {
+      setError("Could not read this CSV file.");
+    }
+  };
 
   useEffect(() => {
     if (!id) return;
@@ -184,6 +226,58 @@ export function QuizEditorPage() {
             {error}
           </div>
         )}
+
+        {importNotice && (
+          <div className="mb-5 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+            <div className="font-semibold">{importNotice.message}</div>
+            {importNotice.warnings.length > 0 && (
+              <ul className="mt-1.5 list-disc space-y-0.5 pl-5 text-xs text-amber-800">
+                {importNotice.warnings.slice(0, 5).map((w, idx) => (
+                  <li key={idx}>{w}</li>
+                ))}
+                {importNotice.warnings.length > 5 && (
+                  <li>And {importNotice.warnings.length - 5} more warnings...</li>
+                )}
+              </ul>
+            )}
+          </div>
+        )}
+
+        {/* CSV Bulk Import Bar */}
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-sm">
+          <div>
+            <div className="text-sm font-bold text-slate-900">Import Questions from CSV</div>
+            <p className="text-xs text-slate-500">
+              Timer &amp; Points are optional (defaults: 15s, 1000 pts).
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".csv,text/csv"
+              onChange={(e) => void handleCsvFileChange(e)}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={downloadSampleQuizCsv}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Sample CSV
+            </button>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-slate-800"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              Import CSV
+            </button>
+          </div>
+        </div>
 
         <form onSubmit={handleSubmit} className="space-y-6">
           <div className="space-y-4 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
