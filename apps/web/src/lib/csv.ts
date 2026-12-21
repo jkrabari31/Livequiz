@@ -183,10 +183,10 @@ export function parseQuestionsCsv(text: string): CsvImportResult {
 
 export function downloadSampleQuizCsv(): void {
   const rows = [
-    ["Question", "Option A", "Option B", "Option C", "Option D", "Correct", "Timer", "Points"],
-    ["Which planet is known as the Red Planet?", "Earth", "Mars", "Jupiter", "Venus", "B", "", ""],
-    ["What is the capital of Japan?", "Seoul", "Beijing", "Tokyo", "Bangkok", "C", "20", "1000"],
-    ['"Which gas do plants absorb during photosynthesis?"', "Oxygen", "Carbon Dioxide", "Nitrogen", "Hydrogen", "B", "15", ""],
+    ["Question", "Option A", "Option B", "Option C", "Option D", "Correct"],
+    ["Which planet is known as the Red Planet?", "Earth", "Mars", "Jupiter", "Venus", "B"],
+    ["What is the capital of Japan?", "Seoul", "Beijing", "Tokyo", "Bangkok", "C"],
+    ['"Which gas do plants absorb during photosynthesis?"', "Oxygen", "Carbon Dioxide", "Nitrogen", "Hydrogen", "B"],
   ];
 
   const csvContent = rows.map((r) => r.join(",")).join("\r\n");

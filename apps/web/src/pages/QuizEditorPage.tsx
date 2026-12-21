@@ -37,6 +37,8 @@ export function QuizEditorPage() {
 
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
+  const [globalTimeLimitSec, setGlobalTimeLimitSec] = useState(15);
+  const [globalPoints, setGlobalPoints] = useState(1000);
   const [questions, setQuestions] = useState<QuizQuestion[]>([makeEmptyQuestion(1)]);
   const [loading, setLoading] = useState(isEditing);
   const [saving, setSaving] = useState(false);
@@ -64,16 +66,22 @@ export function QuizEditorPage() {
         return;
       }
 
+      const normalized = imported.map((q) => ({
+        ...q,
+        timeLimitSec: globalTimeLimitSec,
+        points: globalPoints,
+      }));
+
       setQuestions((prev) => {
         const isSingleBlank =
           prev.length === 1 &&
           !prev[0].prompt.trim() &&
           prev[0].options.every((o) => !o.trim());
-        return isSingleBlank ? imported : [...prev, ...imported];
+        return isSingleBlank ? normalized : [...prev, ...normalized];
       });
 
       setImportNotice({
-        message: `Imported ${imported.length} ${imported.length === 1 ? "question" : "questions"} from ${file.name}.`,
+        message: `Imported ${normalized.length} ${normalized.length === 1 ? "question" : "questions"} from ${file.name}.`,
         warnings: errors,
       });
     } catch {
@@ -92,6 +100,10 @@ export function QuizEditorPage() {
         setTitle(quiz.title);
         setDescription(quiz.description);
         setQuestions(quiz.questions);
+        if (quiz.questions.length > 0) {
+          setGlobalTimeLimitSec(quiz.questions[0].timeLimitSec);
+          setGlobalPoints(quiz.questions[0].points);
+        }
       })
       .catch((err) => {
         if (!cancelled) setError(err instanceof Error ? err.message : "Could not load quiz.");
@@ -138,8 +150,23 @@ export function QuizEditorPage() {
     );
   };
 
+  const handleGlobalTimerChange = (timeLimitSec: number) => {
+    setGlobalTimeLimitSec(timeLimitSec);
+    setQuestions((prev) => prev.map((q) => ({ ...q, timeLimitSec })));
+  };
+
+  const handleGlobalPointsChange = (points: number) => {
+    setGlobalPoints(points);
+    setQuestions((prev) => prev.map((q) => ({ ...q, points })));
+  };
+
   const saveQuiz = async (launchAfter: boolean) => {
-    const payload = { title, description, questions };
+    const syncedQuestions = questions.map((q) => ({
+      ...q,
+      timeLimitSec: globalTimeLimitSec,
+      points: globalPoints,
+    }));
+    const payload = { title, description, questions: syncedQuestions };
     const validationError = validateQuizInput(payload);
     if (validationError) {
       setError(validationError);
@@ -248,7 +275,7 @@ export function QuizEditorPage() {
           <div>
             <div className="text-sm font-bold text-slate-900">Import Questions from CSV</div>
             <p className="text-xs text-slate-500">
-              Timer &amp; Points are optional (defaults: 15s, 1000 pts).
+              All imported questions use the global timer ({globalTimeLimitSec}s) and points ({globalPoints} pts).
             </p>
           </div>
 
@@ -305,6 +332,44 @@ export function QuizEditorPage() {
                 className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-4 focus:ring-indigo-100"
               />
             </div>
+
+            <div className="grid gap-4 border-t border-slate-100 pt-4 sm:grid-cols-2">
+              <div>
+                <label className="mb-1.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-500">
+                  <Clock className="h-3.5 w-3.5 text-indigo-600" />
+                  Timer (All Questions)
+                </label>
+                <select
+                  value={globalTimeLimitSec}
+                  onChange={(e) => handleGlobalTimerChange(Number(e.target.value))}
+                  className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm font-semibold text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none focus:ring-4 focus:ring-indigo-100"
+                >
+                  {[5, 10, 12, 15, 20, 30, 45, 60, 90, 120].map((sec) => (
+                    <option key={sec} value={sec}>
+                      {sec} seconds
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-500">
+                  <Award className="h-3.5 w-3.5 text-amber-500" />
+                  Points (All Questions)
+                </label>
+                <select
+                  value={globalPoints}
+                  onChange={(e) => handleGlobalPointsChange(Number(e.target.value))}
+                  className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm font-semibold text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none focus:ring-4 focus:ring-indigo-100"
+                >
+                  {[500, 1000, 1500, 2000].map((pts) => (
+                    <option key={pts} value={pts}>
+                      {pts} points
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
           </div>
 
           {questions.map((q, qIdx) => (
@@ -312,7 +377,7 @@ export function QuizEditorPage() {
               key={q.id}
               className="animate-pop-in space-y-4 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm"
             >
-              <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5">
                   <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-600 text-xs font-bold text-white">
                     {qIdx + 1}
@@ -320,48 +385,16 @@ export function QuizEditorPage() {
                   <span className="text-sm font-bold text-slate-900">Question {qIdx + 1}</span>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <label className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700">
-                    <Clock className="h-3.5 w-3.5 text-indigo-600" />
-                    <select
-                      value={q.timeLimitSec}
-                      onChange={(e) => updateQuestion(qIdx, { timeLimitSec: Number(e.target.value) })}
-                      className="bg-transparent font-semibold text-slate-900 focus:outline-none"
-                    >
-                      {[5, 10, 12, 15, 20, 30, 45, 60, 90, 120].map((sec) => (
-                        <option key={sec} value={sec}>
-                          {sec} sec
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-
-                  <label className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700">
-                    <Award className="h-3.5 w-3.5 text-amber-500" />
-                    <select
-                      value={q.points}
-                      onChange={(e) => updateQuestion(qIdx, { points: Number(e.target.value) })}
-                      className="bg-transparent font-semibold text-slate-900 focus:outline-none"
-                    >
-                      {[500, 1000, 1500, 2000].map((pts) => (
-                        <option key={pts} value={pts}>
-                          {pts} pts
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-
-                  {questions.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => setQuestions((prev) => prev.filter((_, i) => i !== qIdx))}
-                      className="cursor-pointer rounded-xl p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
-                      title="Delete question"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  )}
-                </div>
+                {questions.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => setQuestions((prev) => prev.filter((_, i) => i !== qIdx))}
+                    className="cursor-pointer rounded-xl p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
+                    title="Delete question"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                )}
               </div>
 
               <textarea
@@ -442,7 +475,16 @@ export function QuizEditorPage() {
 
           <button
             type="button"
-            onClick={() => setQuestions((prev) => [...prev, makeEmptyQuestion(prev.length + 1)])}
+            onClick={() =>
+              setQuestions((prev) => [
+                ...prev,
+                {
+                  ...makeEmptyQuestion(prev.length + 1),
+                  timeLimitSec: globalTimeLimitSec,
+                  points: globalPoints,
+                },
+              ])
+            }
             className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-slate-300 bg-white py-4 text-sm font-semibold text-slate-600 transition hover:border-indigo-400 hover:bg-indigo-50/40 hover:text-indigo-700"
           >
             <Plus className="h-4 w-4" />
