@@ -1,0 +1,21 @@
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { HomePage } from "./pages/HomePage";
+import { QuizEditorPage } from "./pages/QuizEditorPage";
+import { HostPage } from "./pages/HostPage";
+import { PlayPage } from "./pages/PlayPage";
+
+export function App() {
+  return (
+    <BrowserRouter>
+      <Routes>
+        <Route path="/" element={<HomePage />} />
+        <Route path="/create" element={<QuizEditorPage />} />
+        <Route path="/edit/:id" element={<QuizEditorPage />} />
+        <Route path="/host/:code" element={<HostPage />} />
+        <Route path="/play" element={<PlayPage />} />
+        <Route path="/play/:code" element={<PlayPage />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </BrowserRouter>
+  );
+}

@@ -1,0 +1,361 @@
+import { useEffect, useState, type FormEvent } from "react";
+import { useNavigate, useParams } from "react-router-dom";
+import {
+  ArrowLeft,
+  Plus,
+  Trash2,
+  CheckCircle2,
+  Save,
+  Play,
+  Loader2,
+  Clock,
+  Award,
+} from "lucide-react";
+import { validateQuizInput, type QuizQuestion } from "@panquiz/shared";
+import { api } from "../lib/api";
+import { OPTION_STYLES, saveHostToken } from "../lib/constants";
+
+function makeEmptyQuestion(index: number): QuizQuestion {
+  return {
+    id: `q-${Date.now()}-${index}`,
+    type: "mcq",
+    prompt: "",
+    options: ["", "", "", ""],
+    correctAnswer: 0,
+    timeLimitSec: 15,
+    points: 1000,
+  };
+}
+
+export function QuizEditorPage() {
+  const { id } = useParams<{ id: string }>();
+  const isEditing = Boolean(id);
+  const navigate = useNavigate();
+
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [questions, setQuestions] = useState<QuizQuestion[]>([makeEmptyQuestion(1)]);
+  const [loading, setLoading] = useState(isEditing);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!id) return;
+    let cancelled = false;
+    setLoading(true);
+    api
+      .getQuiz(id)
+      .then(({ quiz }) => {
+        if (cancelled) return;
+        setTitle(quiz.title);
+        setDescription(quiz.description);
+        setQuestions(quiz.questions);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(err instanceof Error ? err.message : "Could not load quiz.");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [id]);
+
+  const updateQuestion = (index: number, patch: Partial<QuizQuestion>) => {
+    setQuestions((prev) => prev.map((q, i) => (i === index ? { ...q, ...patch } : q)));
+  };
+
+  const updateOption = (qIdx: number, optIdx: number, value: string) => {
+    setQuestions((prev) =>
+      prev.map((q, i) => {
+        if (i !== qIdx) return q;
+        const options = [...q.options];
+        options[optIdx] = value;
+        return { ...q, options };
+      })
+    );
+  };
+
+  const addOption = (qIdx: number) => {
+    setQuestions((prev) =>
+      prev.map((q, i) => (i === qIdx && q.options.length < 4 ? { ...q, options: [...q.options, ""] } : q))
+    );
+  };
+
+  const removeOption = (qIdx: number, optIdx: number) => {
+    setQuestions((prev) =>
+      prev.map((q, i) => {
+        if (i !== qIdx || q.options.length <= 2) return q;
+        const options = q.options.filter((_, j) => j !== optIdx);
+        let correctAnswer = q.correctAnswer;
+        if (correctAnswer === optIdx) correctAnswer = 0;
+        else if (correctAnswer > optIdx) correctAnswer -= 1;
+        return { ...q, options, correctAnswer };
+      })
+    );
+  };
+
+  const saveQuiz = async (launchAfter: boolean) => {
+    const payload = { title, description, questions };
+    const validationError = validateQuizInput(payload);
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
+
+    setSaving(true);
+    setError("");
+    try {
+      const saved = isEditing && id ? await api.updateQuiz(id, payload) : await api.createQuiz(payload);
+      if (launchAfter) {
+        const room = await api.createRoom(saved.quiz.id);
+        saveHostToken(room.code, room.hostToken);
+        navigate(`/host/${room.code}`);
+      } else {
+        navigate("/");
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save quiz.");
+      setSaving(false);
+    }
+  };
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    void saveQuiz(false);
+  };
+
+  if (loading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-500">
+        <Loader2 className="mr-2 h-5 w-5 animate-spin text-indigo-600" />
+        Loading quiz...
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-50 pb-16">
+      <header className="sticky top-0 z-10 border-b border-slate-200 bg-white/95 backdrop-blur-sm">
+        <div className="mx-auto flex max-w-4xl items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
+          <button
+            onClick={() => navigate("/")}
+            className="inline-flex cursor-pointer items-center gap-1.5 text-sm font-semibold text-slate-600 transition hover:text-slate-900"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Back
+          </button>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void saveQuiz(false)}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-60"
+            >
+              <Save className="h-4 w-4" />
+              Save
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void saveQuiz(true)}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-60"
+            >
+              {saving ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Play className="h-4 w-4 fill-current" />
+              )}
+              Save &amp; Host
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-4xl px-4 py-8 sm:px-6">
+        <h1 className="mb-6 text-2xl font-bold text-slate-900">
+          {isEditing ? "Edit Quiz" : "Create New Quiz"}
+        </h1>
+
+        {error && (
+          <div className="mb-5 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-700">
+            {error}
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="space-y-6">
+          <div className="space-y-4 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+            <div>
+              <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
+                Quiz Title *
+              </label>
+              <input
+                type="text"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="e.g., Weekly Team Trivia"
+                className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-base font-semibold text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-4 focus:ring-indigo-100"
+              />
+            </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
+                Description (Optional)
+              </label>
+              <input
+                type="text"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Add a short note about this quiz"
+                className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-4 focus:ring-indigo-100"
+              />
+            </div>
+          </div>
+
+          {questions.map((q, qIdx) => (
+            <div
+              key={q.id}
+              className="animate-pop-in space-y-4 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-600 text-xs font-bold text-white">
+                    {qIdx + 1}
+                  </span>
+                  <span className="text-sm font-bold text-slate-900">Question {qIdx + 1}</span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <label className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700">
+                    <Clock className="h-3.5 w-3.5 text-indigo-600" />
+                    <select
+                      value={q.timeLimitSec}
+                      onChange={(e) => updateQuestion(qIdx, { timeLimitSec: Number(e.target.value) })}
+                      className="bg-transparent font-semibold text-slate-900 focus:outline-none"
+                    >
+                      {[5, 10, 12, 15, 20, 30, 45, 60, 90, 120].map((sec) => (
+                        <option key={sec} value={sec}>
+                          {sec} sec
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700">
+                    <Award className="h-3.5 w-3.5 text-amber-500" />
+                    <select
+                      value={q.points}
+                      onChange={(e) => updateQuestion(qIdx, { points: Number(e.target.value) })}
+                      className="bg-transparent font-semibold text-slate-900 focus:outline-none"
+                    >
+                      {[500, 1000, 1500, 2000].map((pts) => (
+                        <option key={pts} value={pts}>
+                          {pts} pts
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  {questions.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setQuestions((prev) => prev.filter((_, i) => i !== qIdx))}
+                      className="cursor-pointer rounded-xl p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
+                      title="Delete question"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <textarea
+                rows={2}
+                value={q.prompt}
+                onChange={(e) => updateQuestion(qIdx, { prompt: e.target.value })}
+                placeholder="Type your question here..."
+                className="w-full resize-none rounded-2xl border border-slate-300 bg-white px-4 py-3 text-base font-medium text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-4 focus:ring-indigo-100"
+              />
+
+              <div className="space-y-2.5">
+                <div className="text-xs font-medium text-slate-500">
+                  Select the checkmark next to the correct answer
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {q.options.map((opt, optIdx) => {
+                    const style = OPTION_STYLES[optIdx] ?? OPTION_STYLES[0];
+                    const isCorrect = q.correctAnswer === optIdx;
+                    return (
+                      <div
+                        key={optIdx}
+                        className={`flex items-center gap-2 rounded-2xl border p-2 transition ${
+                          isCorrect
+                            ? "border-emerald-400 bg-emerald-50 ring-2 ring-emerald-200"
+                            : "border-slate-200 bg-slate-50"
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => updateQuestion(qIdx, { correctAnswer: optIdx })}
+                          title="Mark as correct"
+                          className={`flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl transition ${
+                            isCorrect
+                              ? "bg-emerald-600 text-white"
+                              : "bg-white text-slate-400 ring-1 ring-slate-200 hover:text-slate-700"
+                          }`}
+                        >
+                          <CheckCircle2 className="h-5 w-5" />
+                        </button>
+                        <span className={`rounded-md px-1.5 py-0.5 text-xs font-bold ${style.badge}`}>
+                          {style.label}
+                        </span>
+                        <input
+                          type="text"
+                          value={opt}
+                          onChange={(e) => updateOption(qIdx, optIdx, e.target.value)}
+                          placeholder={`Option ${style.label}`}
+                          className="min-w-0 flex-1 bg-transparent px-1 py-1 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none"
+                        />
+                        {q.options.length > 2 && (
+                          <button
+                            type="button"
+                            onClick={() => removeOption(qIdx, optIdx)}
+                            className="cursor-pointer p-1 text-slate-400 hover:text-rose-600"
+                            title="Remove option"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {q.options.length < 4 && (
+                  <button
+                    type="button"
+                    onClick={() => addOption(qIdx)}
+                    className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-indigo-600 hover:text-indigo-700"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Add Option
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+
+          <button
+            type="button"
+            onClick={() => setQuestions((prev) => [...prev, makeEmptyQuestion(prev.length + 1)])}
+            className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-slate-300 bg-white py-4 text-sm font-semibold text-slate-600 transition hover:border-indigo-400 hover:bg-indigo-50/40 hover:text-indigo-700"
+          >
+            <Plus className="h-4 w-4" />
+            Add Question
+          </button>
+        </form>
+      </main>
+    </div>
+  );
+}

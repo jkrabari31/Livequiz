@@ -1,0 +1,784 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate, useParams } from "react-router-dom";
+import { QRCodeSVG } from "qrcode.react";
+import {
+  Users,
+  Play,
+  Copy,
+  Check,
+  Eye,
+  EyeOff,
+  Trophy,
+  ArrowRight,
+  Download,
+  Home,
+  X,
+  CheckCircle2,
+  Loader2,
+  StopCircle,
+  Wifi,
+  WifiOff,
+  BarChart3,
+} from "lucide-react";
+import type {
+  ClientToServerMessage,
+  HostState,
+  LeaderboardEntry,
+  ServerToClientMessage,
+} from "@panquiz/shared";
+import { downloadStandingsCsv, getRoomWsUrl } from "../lib/api";
+import { getHostToken, OPTION_STYLES } from "../lib/constants";
+import { useCountdown } from "../hooks/useCountdown";
+
+export function HostPage() {
+  const { code = "" } = useParams<{ code: string }>();
+  const navigate = useNavigate();
+
+  const [state, setState] = useState<HostState | null>(null);
+  const [status, setStatus] = useState<"connecting" | "connected" | "disconnected" | "error">("connecting");
+  const [error, setError] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [clockOffsetMs, setClockOffsetMs] = useState(0);
+
+  const wsRef = useRef<WebSocket | null>(null);
+  const reconnectTimerRef = useRef<number | null>(null);
+  const unmountedRef = useRef(false);
+
+  const send = useCallback((msg: ClientToServerMessage) => {
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(msg));
+    }
+  }, []);
+
+  useEffect(() => {
+    unmountedRef.current = false;
+    const hostToken = getHostToken(code);
+    if (!hostToken) {
+      setStatus("error");
+      setError("Host session not found. Please start the quiz from your dashboard.");
+      return;
+    }
+
+    const connect = () => {
+      if (unmountedRef.current) return;
+      setStatus("connecting");
+      const ws = new WebSocket(getRoomWsUrl(code));
+      wsRef.current = ws;
+
+      ws.onopen = () => {
+        if (unmountedRef.current) {
+          ws.close();
+          return;
+        }
+        setStatus("connected");
+        setError("");
+        ws.send(JSON.stringify({ type: "HOST_AUTH", hostToken } satisfies ClientToServerMessage));
+      };
+
+      ws.onmessage = (event) => {
+        const msg = JSON.parse(String(event.data)) as ServerToClientMessage;
+        switch (msg.type) {
+          case "HOST_STATE":
+            setClockOffsetMs(msg.state.serverTime - Date.now());
+            setState(msg.state);
+            break;
+          case "PLAYERS_UPDATED":
+            setState((prev) =>
+              prev ? { ...prev, players: msg.players, connectedCount: msg.connectedCount } : prev
+            );
+            break;
+          case "HOST_QUESTION_STARTED":
+            setClockOffsetMs(msg.serverTime - Date.now());
+            setState((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    phase: "question",
+                    questionIndex: msg.questionIndex,
+                    totalQuestions: msg.totalQuestions,
+                    currentQuestion: msg.question,
+                    startedAt: msg.startedAt,
+                    endTime: msg.endTime,
+                    answeredCount: 0,
+                    liveCounts: prev.showLiveBars ? msg.question.options.map(() => 0) : null,
+                    reveal: null,
+                  }
+                : prev
+            );
+            break;
+          case "PROGRESS":
+            setState((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    answeredCount: msg.answeredCount,
+                    connectedCount: msg.connectedCount,
+                    liveCounts: msg.liveCounts,
+                  }
+                : prev
+            );
+            break;
+          case "HOST_REVEAL":
+            setState((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    phase: "reveal",
+                    reveal: msg.reveal,
+                    leaderboard: msg.leaderboard,
+                    answeredCount: msg.reveal.totalAnswered,
+                  }
+                : prev
+            );
+            break;
+          case "LEADERBOARD":
+            setState((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    phase: "leaderboard",
+                    leaderboard: msg.leaderboard,
+                  }
+                : prev
+            );
+            break;
+          case "QUIZ_ENDED":
+            setState((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    phase: "ended",
+                    finalStandings: msg.finalStandings,
+                    sessionId: msg.sessionId,
+                  }
+                : prev
+            );
+            break;
+          case "ERROR":
+            setError(msg.message);
+            break;
+          default:
+            break;
+        }
+      };
+
+      ws.onclose = () => {
+        if (unmountedRef.current) return;
+        setStatus("disconnected");
+        reconnectTimerRef.current = window.setTimeout(connect, 1500);
+      };
+
+      ws.onerror = () => {
+        // handled by onclose
+      };
+    };
+
+    connect();
+
+    return () => {
+      unmountedRef.current = true;
+      if (reconnectTimerRef.current !== null) {
+        window.clearTimeout(reconnectTimerRef.current);
+      }
+      wsRef.current?.close();
+    };
+  }, [code]);
+
+  const joinUrl = useMemo(() => `${window.location.origin}/play/${code}`, [code]);
+  const countdown = useCountdown(
+    state?.startedAt ?? null,
+    state?.endTime ?? null,
+    clockOffsetMs,
+    state?.phase === "question"
+  );
+
+  const copyJoinLink = async () => {
+    try {
+      await navigator.clipboard.writeText(joinUrl);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // ignore
+    }
+  };
+
+  if (status === "error") {
+    return (
+      <div className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center bg-slate-50 px-4 text-center">
+        <div className="rounded-3xl border border-slate-200 bg-white p-8 shadow-sm">
+          <h1 className="mb-2 text-xl font-bold text-slate-900">Unable to Open Room</h1>
+          <p className="mb-6 text-sm text-slate-500">{error}</p>
+          <button
+            onClick={() => navigate("/")}
+            className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700"
+          >
+            <Home className="h-4 w-4" />
+            Back to Home
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!state) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-600">
+        <Loader2 className="mr-2.5 h-5 w-5 animate-spin text-indigo-600" />
+        Opening room <span className="ml-1.5 font-mono font-bold text-slate-900">{code}</span>...
+      </div>
+    );
+  }
+
+  const isLastQuestion = state.questionIndex >= state.totalQuestions - 1;
+  const totalPlayers = state.players.length;
+  const answerPct =
+    state.connectedCount > 0 ? Math.min(100, Math.round((state.answeredCount / state.connectedCount) * 100)) : 0;
+
+  return (
+    <div className="flex min-h-screen flex-col bg-slate-50">
+      {/* Top Control Bar */}
+      <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur-sm">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
+          <div className="flex min-w-0 items-center gap-3">
+            <button
+              onClick={() => navigate("/")}
+              className="cursor-pointer rounded-xl border border-slate-200 bg-white p-2 text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
+              title="Back to home"
+            >
+              <Home className="h-4 w-4" />
+            </button>
+            <div className="min-w-0">
+              <div className="truncate text-sm font-bold text-slate-900 sm:text-base">{state.quizTitle}</div>
+              <div className="flex items-center gap-2 text-xs text-slate-500">
+                <span className="font-mono font-bold text-indigo-600">Code: {state.code}</span>
+                {state.questionIndex >= 0 && state.phase !== "ended" && (
+                  <>
+                    <span>•</span>
+                    <span>
+                      Question {state.questionIndex + 1} of {state.totalQuestions}
+                    </span>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-800">
+              <Users className="h-3.5 w-3.5 text-emerald-600" />
+              <span>{state.connectedCount}</span>
+              <span className="hidden font-medium text-slate-500 sm:inline">joined</span>
+            </div>
+            <div
+              className={`flex items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-semibold ${
+                status === "connected"
+                  ? "bg-emerald-50 text-emerald-700"
+                  : "bg-amber-50 text-amber-700"
+              }`}
+              title={status === "connected" ? "Connected" : "Reconnecting"}
+            >
+              {status === "connected" ? <Wifi className="h-3.5 w-3.5" /> : <WifiOff className="h-3.5 w-3.5" />}
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col px-4 py-6 sm:px-6 sm:py-8">
+        {/* ---------- LOBBY ---------- */}
+        {state.phase === "lobby" && (
+          <div className="grid flex-1 gap-6 lg:grid-cols-12">
+            {/* Join Info + QR */}
+            <div className="flex flex-col items-center justify-center rounded-3xl border border-slate-200 bg-white p-8 text-center shadow-sm lg:col-span-5">
+              <div className="mb-4 text-xs font-bold uppercase tracking-[0.16em] text-indigo-600">
+                Scan to join
+              </div>
+              <div className="mb-5 rounded-3xl border border-slate-200 bg-white p-4 shadow-sm">
+                <QRCodeSVG value={joinUrl} size={210} level="M" />
+              </div>
+
+              <div className="mb-1 text-xs font-semibold uppercase tracking-widest text-slate-500">
+                Room Code
+              </div>
+              <div className="mb-4 font-mono text-5xl font-black tracking-[0.16em] text-slate-900 sm:text-6xl">
+                {state.code}
+              </div>
+
+              <button
+                onClick={() => void copyJoinLink()}
+                className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
+              >
+                {copied ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-emerald-600" />
+                    Link copied
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" />
+                    Copy Join Link
+                  </>
+                )}
+              </button>
+            </div>
+
+            {/* Player Roster + Start */}
+            <div className="flex flex-col rounded-3xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8 lg:col-span-7">
+              <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <h2 className="text-2xl font-bold text-slate-900">
+                    {totalPlayers} {totalPlayers === 1 ? "Player" : "Players"} Joined
+                  </h2>
+                  <p className="text-sm text-slate-500">
+                    {state.totalQuestions} {state.totalQuestions === 1 ? "question" : "questions"} ready
+                  </p>
+                </div>
+
+                <button
+                  onClick={() => send({ type: "START_QUIZ" })}
+                  disabled={state.totalQuestions === 0}
+                  className="inline-flex cursor-pointer items-center gap-2 rounded-2xl bg-emerald-600 px-7 py-3.5 text-base font-bold text-white shadow-sm transition hover:bg-emerald-700 active:scale-[0.98] disabled:opacity-50"
+                >
+                  <Play className="h-5 w-5 fill-current" />
+                  Start Quiz
+                </button>
+              </div>
+
+              {state.players.length === 0 ? (
+                <div className="flex flex-1 flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-200 bg-slate-50 px-4 py-16 text-center">
+                  <div className="animate-float-slow mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600">
+                    <Users className="h-7 w-7" />
+                  </div>
+                  <p className="text-base font-semibold text-slate-800">Waiting for participants...</p>
+                  <p className="mt-1 text-sm text-slate-500">
+                    Names will appear here as players join.
+                  </p>
+                </div>
+              ) : (
+                <div className="max-h-[420px] overflow-y-auto pr-1">
+                  <div className="flex flex-wrap gap-2.5">
+                    {state.players.map((p) => (
+                      <div
+                        key={p.id}
+                        className={`animate-pop-in inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-sm font-semibold ${
+                          p.connected
+                            ? "border-slate-200 bg-slate-50 text-slate-900"
+                            : "border-slate-200 bg-slate-100 text-slate-400"
+                        }`}
+                      >
+                        <span
+                          className={`h-2 w-2 rounded-full ${
+                            p.connected ? "bg-emerald-500" : "bg-slate-400"
+                          }`}
+                        />
+                        <span>{p.name}</span>
+                        <button
+                          onClick={() => send({ type: "KICK_PLAYER", playerId: p.id })}
+                          className="ml-0.5 cursor-pointer text-slate-400 transition hover:text-rose-600"
+                          title="Remove player"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ---------- ACTIVE QUESTION ---------- */}
+        {state.phase === "question" && state.currentQuestion && (
+          <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col justify-between gap-6">
+            {/* Timer & Response Stats */}
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-4">
+                  <div
+                    className={`flex h-16 w-16 items-center justify-center rounded-2xl text-3xl font-black shadow-sm ${
+                      countdown.remainingSec <= 5
+                        ? "bg-rose-600 text-white"
+                        : "bg-indigo-600 text-white"
+                    }`}
+                  >
+                    {countdown.remainingSec}
+                  </div>
+                  <div>
+                    <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                      Question {state.questionIndex + 1} of {state.totalQuestions}
+                    </div>
+                    <div className="text-lg font-bold text-slate-900">
+                      {state.answeredCount} / {Math.max(state.connectedCount, state.answeredCount)} answered{" "}
+                      <span className="text-sm font-semibold text-emerald-600">({answerPct}%)</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    onClick={() => send({ type: "SET_LIVE_BARS", enabled: !state.showLiveBars })}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                  >
+                    {state.showLiveBars ? (
+                      <>
+                        <Eye className="h-4 w-4 text-emerald-600" />
+                        Hide Live Bars
+                      </>
+                    ) : (
+                      <>
+                        <EyeOff className="h-4 w-4 text-slate-500" />
+                        Show Live Bars
+                      </>
+                    )}
+                  </button>
+                  <button
+                    onClick={() => send({ type: "REVEAL_NOW" })}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-amber-400 px-4 py-2 text-xs font-bold text-slate-900 transition hover:bg-amber-500"
+                  >
+                    <BarChart3 className="h-4 w-4" />
+                    Show Results
+                  </button>
+                </div>
+              </div>
+
+              <div className="h-3 w-full overflow-hidden rounded-full bg-slate-200">
+                <div
+                  className={`h-full rounded-full transition-all duration-100 ease-linear ${
+                    countdown.remainingSec <= 5 ? "bg-rose-500" : "bg-indigo-600"
+                  }`}
+                  style={{ width: `${countdown.progressPct}%` }}
+                />
+              </div>
+            </div>
+
+            {/* Question Prompt */}
+            <div className="rounded-3xl border border-slate-200 bg-white p-8 text-center shadow-sm sm:p-12">
+              <h2 className="text-2xl font-extrabold leading-snug text-slate-900 sm:text-4xl">
+                {state.currentQuestion.prompt}
+              </h2>
+            </div>
+
+            {/* Options Grid */}
+            <div className="grid gap-4 sm:grid-cols-2">
+              {state.currentQuestion.options.map((opt, idx) => {
+                const style = OPTION_STYLES[idx] ?? OPTION_STYLES[0];
+                const liveCount = state.liveCounts ? state.liveCounts[idx] ?? 0 : null;
+                const livePct =
+                  liveCount !== null && state.answeredCount > 0
+                    ? Math.round((liveCount / state.answeredCount) * 100)
+                    : 0;
+                return (
+                  <div
+                    key={idx}
+                    className={`relative overflow-hidden rounded-2xl border-2 ${style.border} bg-white p-5 shadow-sm`}
+                  >
+                    {liveCount !== null && (
+                      <div
+                        className={`absolute inset-y-0 left-0 opacity-20 transition-all duration-300 ${style.bar}`}
+                        style={{ width: `${livePct}%` }}
+                      />
+                    )}
+                    <div className="relative flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <span
+                          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-base font-black ${style.bg}`}
+                        >
+                          {style.label}
+                        </span>
+                        <span className="text-lg font-bold text-slate-900 sm:text-xl">{opt}</span>
+                      </div>
+                      {liveCount !== null && (
+                        <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-sm font-extrabold text-slate-900">
+                          {liveCount}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* ---------- REVEAL ---------- */}
+        {state.phase === "reveal" && state.currentQuestion && state.reveal && (
+          <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <div className="text-xs font-bold uppercase tracking-wider text-emerald-600">
+                  Results • Question {state.questionIndex + 1} of {state.totalQuestions}
+                </div>
+                <h2 className="mt-1 text-2xl font-extrabold text-slate-900 sm:text-3xl">
+                  {state.currentQuestion.prompt}
+                </h2>
+              </div>
+
+              <div className="flex items-center gap-2.5">
+                {!isLastQuestion ? (
+                  <>
+                    <button
+                      onClick={() => send({ type: "SHOW_LEADERBOARD" })}
+                      className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-800 transition hover:bg-slate-50"
+                    >
+                      <Trophy className="h-4 w-4 text-amber-500" />
+                      Leaderboard
+                    </button>
+                    <button
+                      onClick={() => send({ type: "NEXT_QUESTION" })}
+                      className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-indigo-700"
+                    >
+                      Next Question
+                      <ArrowRight className="h-4 w-4" />
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    onClick={() => send({ type: "END_QUIZ" })}
+                    className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-emerald-700"
+                  >
+                    <Trophy className="h-4 w-4" />
+                    Final Results
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                <div className="text-xs font-medium text-slate-500">Responses</div>
+                <div className="mt-1 text-2xl font-black text-slate-900">
+                  {state.reveal.totalAnswered}{" "}
+                  <span className="text-sm font-semibold text-slate-400">/ {state.reveal.totalPlayers}</span>
+                </div>
+              </div>
+              <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 shadow-sm">
+                <div className="text-xs font-medium text-emerald-700">Correct Rate</div>
+                <div className="mt-1 text-2xl font-black text-emerald-700">{state.reveal.correctPct}%</div>
+              </div>
+              <div className="col-span-2 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:col-span-1">
+                <div className="text-xs font-medium text-slate-500">Correct Answer</div>
+                <div className="mt-1 truncate text-lg font-extrabold text-slate-900">
+                  {OPTION_STYLES[state.reveal.correctOption]?.label}:{" "}
+                  {state.currentQuestion.options[state.reveal.correctOption]}
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-3 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+              {state.currentQuestion.options.map((opt, idx) => {
+                const style = OPTION_STYLES[idx] ?? OPTION_STYLES[0];
+                const count = state.reveal?.counts[idx] ?? 0;
+                const pct =
+                  state.reveal && state.reveal.totalAnswered > 0
+                    ? Math.round((count / state.reveal.totalAnswered) * 100)
+                    : 0;
+                const isCorrect = idx === state.reveal?.correctOption;
+                return (
+                  <div
+                    key={idx}
+                    className={`rounded-2xl border p-4 transition ${
+                      isCorrect
+                        ? "border-emerald-400 bg-emerald-50 ring-2 ring-emerald-200"
+                        : "border-slate-200 bg-slate-50"
+                    }`}
+                  >
+                    <div className="mb-2 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5">
+                        <span
+                          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-sm font-black ${style.bg}`}
+                        >
+                          {style.label}
+                        </span>
+                        <span className="text-base font-bold text-slate-900 sm:text-lg">{opt}</span>
+                        {isCorrect && <CheckCircle2 className="h-5 w-5 text-emerald-600" />}
+                      </div>
+                      <div className="flex items-baseline gap-2">
+                        <span className="text-xl font-black text-slate-900">{count}</span>
+                        <span className="text-xs font-semibold text-slate-500">{pct}%</span>
+                      </div>
+                    </div>
+                    <div className="h-3.5 w-full overflow-hidden rounded-full bg-slate-200">
+                      <div
+                        className={`h-full rounded-full transition-all duration-700 ease-out ${
+                          isCorrect ? "bg-emerald-500" : style.bar
+                        }`}
+                        style={{ width: `${Math.max(count > 0 ? 4 : 0, pct)}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* ---------- LEADERBOARD ---------- */}
+        {state.phase === "leaderboard" && (
+          <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-amber-100 text-amber-600">
+                  <Trophy className="h-6 w-6" />
+                </div>
+                <div>
+                  <h2 className="text-2xl font-bold text-slate-900">Leaderboard</h2>
+                  <p className="text-xs text-slate-500">
+                    After question {state.questionIndex + 1} of {state.totalQuestions}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                onClick={() => send({ type: isLastQuestion ? "END_QUIZ" : "NEXT_QUESTION" })}
+                className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-indigo-700"
+              >
+                {isLastQuestion ? "Final Results" : "Next Question"}
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            </div>
+
+            <LeaderboardList entries={state.leaderboard} />
+          </div>
+        )}
+
+        {/* ---------- ENDED / PODIUM ---------- */}
+        {state.phase === "ended" && (
+          <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-8">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <div className="text-xs font-bold uppercase tracking-widest text-amber-600">
+                  Final Results
+                </div>
+                <h2 className="text-3xl font-extrabold text-slate-900">{state.quizTitle}</h2>
+              </div>
+              <div className="flex items-center gap-2.5">
+                <button
+                  onClick={() =>
+                    downloadStandingsCsv(state.quizTitle, state.code, state.finalStandings)
+                  }
+                  className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-800 hover:bg-slate-50"
+                >
+                  <Download className="h-4 w-4" />
+                  Export CSV
+                </button>
+                <button
+                  onClick={() => navigate("/")}
+                  className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-indigo-700"
+                >
+                  <Home className="h-4 w-4" />
+                  Home
+                </button>
+              </div>
+            </div>
+
+            {state.finalStandings.length > 0 && (
+              <div className="grid grid-cols-3 items-end gap-3 pt-4 sm:gap-5">
+                {[state.finalStandings[1], state.finalStandings[0], state.finalStandings[2]].map(
+                  (entry, colIdx) => {
+                    if (!entry) return <div key={colIdx} />;
+                    const place = colIdx === 1 ? 1 : colIdx === 0 ? 2 : 3;
+                    const heightClass =
+                      place === 1 ? "h-44 sm:h-52" : place === 2 ? "h-36 sm:h-40" : "h-28 sm:h-32";
+                    const colorClass =
+                      place === 1
+                        ? "from-amber-300 to-amber-500 text-slate-900"
+                        : place === 2
+                          ? "from-slate-200 to-slate-400 text-slate-900"
+                          : "from-orange-300 to-orange-500 text-white";
+                    return (
+                      <div key={entry.playerId} className="animate-pop-in flex flex-col items-center">
+                        <div className="mb-1.5 truncate text-center text-sm font-extrabold text-slate-900 sm:text-lg">
+                          {entry.name}
+                        </div>
+                        <div className="mb-2 text-xs font-bold text-indigo-600 sm:text-sm">
+                          {entry.score.toLocaleString()} pts
+                        </div>
+                        <div
+                          className={`flex w-full items-center justify-center rounded-t-3xl bg-gradient-to-b ${colorClass} ${heightClass} text-4xl font-black shadow-md sm:text-5xl`}
+                        >
+                          {place}
+                        </div>
+                      </div>
+                    );
+                  }
+                )}
+              </div>
+            )}
+
+            <div>
+              <h3 className="mb-3 text-sm font-bold uppercase tracking-wider text-slate-500">
+                All Results ({state.finalStandings.length} players)
+              </h3>
+              <LeaderboardList entries={state.finalStandings} />
+            </div>
+          </div>
+        )}
+      </main>
+
+      {(state.phase === "question" || state.phase === "reveal" || state.phase === "leaderboard") && (
+        <div className="border-t border-slate-200 bg-white px-4 py-2.5 text-right sm:px-6">
+          <button
+            onClick={() => {
+              if (window.confirm("End this quiz early and show final results?")) {
+                send({ type: "END_QUIZ" });
+              }
+            }}
+            className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-slate-500 transition hover:text-rose-600"
+          >
+            <StopCircle className="h-3.5 w-3.5" />
+            End Quiz
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function LeaderboardList({ entries }: { entries: LeaderboardEntry[] }) {
+  if (entries.length === 0) {
+    return (
+      <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500 shadow-sm">
+        No scores recorded yet.
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-2.5">
+      {entries.map((e) => (
+        <div
+          key={e.playerId}
+          className="animate-pop-in flex items-center justify-between rounded-2xl border border-slate-200 bg-white px-4 py-3.5 shadow-sm"
+        >
+          <div className="flex min-w-0 items-center gap-3.5">
+            <span
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-sm font-black ${
+                e.rank === 1
+                  ? "bg-amber-400 text-slate-900"
+                  : e.rank === 2
+                    ? "bg-slate-200 text-slate-800"
+                    : e.rank === 3
+                      ? "bg-orange-400 text-white"
+                      : "bg-slate-100 text-slate-600"
+              }`}
+            >
+              {e.rank}
+            </span>
+            <div className="min-w-0">
+              <div className="truncate text-base font-bold text-slate-900">{e.name}</div>
+              <div className="text-xs text-slate-500">{e.correctCount} correct</div>
+            </div>
+          </div>
+
+          <div className="text-right">
+            <div className="text-lg font-black text-slate-900">{e.score.toLocaleString()}</div>
+            {e.lastDelta > 0 && (
+              <div className="text-xs font-bold text-emerald-600">+{e.lastDelta}</div>
+            )}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
