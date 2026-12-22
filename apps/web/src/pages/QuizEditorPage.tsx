@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { validateQuizInput, type QuestionType, type QuizQuestion } from "@panquiz/shared";
 import { api } from "../lib/api";
+import { useAuth } from "../context/AuthContext";
 import { downloadSampleQuizCsv, parseQuestionsCsv } from "../lib/csv";
 import { OPTION_STYLES, saveHostToken } from "../lib/constants";
 
@@ -34,6 +35,13 @@ export function QuizEditorPage({ mode = "mcq" }: { mode?: QuestionType }) {
   const { id } = useParams<{ id: string }>();
   const isEditing = Boolean(id);
   const navigate = useNavigate();
+  const { user, loading: authLoading } = useAuth();
+
+  useEffect(() => {
+    if (!authLoading && !user) {
+      navigate("/login", { replace: true });
+    }
+  }, [authLoading, user, navigate]);
 
   const [editorMode, setEditorMode] = useState<QuestionType>(mode);
   const isPollMode = editorMode === "poll";

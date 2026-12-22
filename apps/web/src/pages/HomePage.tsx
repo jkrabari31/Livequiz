@@ -12,20 +12,26 @@ import {
   BarChart2,
   Search,
   X,
+  LogIn,
+  LogOut,
+  Lock,
+  UserPlus,
 } from "lucide-react";
 import { normalizeRoomCode, type QuizSummary } from "@panquiz/shared";
 import { api } from "../lib/api";
+import { useAuth } from "../context/AuthContext";
 import { saveHostToken } from "../lib/constants";
 
 export function HomePage() {
   const navigate = useNavigate();
+  const { user, loading: authLoading, logout } = useAuth();
   const [code, setCode] = useState("");
   const [joinError, setJoinError] = useState("");
 
   const [quizzes, setQuizzes] = useState<QuizSummary[]>([]);
   const [filter, setFilter] = useState<"all" | "quiz" | "poll">("all");
   const [searchQuery, setSearchQuery] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [apiError, setApiError] = useState("");
   const [launchingId, setLaunchingId] = useState<string | null>(null);
 
@@ -43,8 +49,14 @@ export function HomePage() {
   };
 
   useEffect(() => {
+    if (authLoading) return;
+    if (!user) {
+      setQuizzes([]);
+      setLoading(false);
+      return;
+    }
     void loadQuizzes();
-  }, []);
+  }, [user, authLoading]);
 
   const handleJoinSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -107,21 +119,44 @@ export function HomePage() {
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => navigate("/create-poll")}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-teal-600 px-3.5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-teal-700 active:scale-[0.98]"
-            >
-              <BarChart2 className="h-4 w-4" />
-              Create Poll
-            </button>
-            <button
-              onClick={() => navigate("/create")}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 active:scale-[0.98]"
-            >
-              <Plus className="h-4 w-4" />
-              Create Quiz
-            </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {user ? (
+              <>
+                <span className="hidden rounded-full bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-700 sm:inline">
+                  {user.name}
+                </span>
+                <button
+                  onClick={() => navigate("/create-poll")}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-teal-600 px-3.5 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-teal-700 active:scale-[0.98]"
+                >
+                  <BarChart2 className="h-4 w-4" />
+                  Create Poll
+                </button>
+                <button
+                  onClick={() => navigate("/create")}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 active:scale-[0.98]"
+                >
+                  <Plus className="h-4 w-4" />
+                  Create Quiz
+                </button>
+                <button
+                  onClick={() => void logout()}
+                  title="Sign out"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
+                >
+                  <LogOut className="h-4 w-4" />
+                  <span className="hidden sm:inline">Logout</span>
+                </button>
+              </>
+            ) : (
+              <button
+                onClick={() => navigate("/login")}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 active:scale-[0.98]"
+              >
+                <LogIn className="h-4 w-4" />
+                Host Sign In
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -161,8 +196,41 @@ export function HomePage() {
             </form>
           </section>
 
-          {/* Right Column: Your Quizzes & Polls */}
+          {/* Right Column: Your Quizzes & Polls (Protected by Host Login) */}
           <section className="lg:col-span-8">
+            {authLoading ? (
+              <div className="flex items-center justify-center rounded-3xl border border-slate-200 bg-white py-16 text-sm text-slate-500 shadow-sm">
+                <Loader2 className="mr-2 h-5 w-5 animate-spin text-indigo-600" />
+                Loading...
+              </div>
+            ) : !user ? (
+              <div className="rounded-3xl border border-slate-200 bg-white px-6 py-14 text-center shadow-sm sm:px-10">
+                <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600">
+                  <Lock className="h-7 w-7" />
+                </div>
+                <h2 className="text-2xl font-bold text-slate-900">Create &amp; Host Your Own</h2>
+                <p className="mx-auto mt-2 max-w-md text-sm text-slate-500">
+                  Sign in to create private quizzes and live polls. Only you can view, edit, and host your content.
+                </p>
+                <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                  <button
+                    onClick={() => navigate("/login")}
+                    className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-indigo-600 px-6 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-indigo-700"
+                  >
+                    <LogIn className="h-4 w-4" />
+                    Sign In
+                  </button>
+                  <button
+                    onClick={() => navigate("/signup")}
+                    className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-300 bg-white px-6 py-3 text-sm font-bold text-slate-800 transition hover:bg-slate-50"
+                  >
+                    <UserPlus className="h-4 w-4" />
+                    Create Account
+                  </button>
+                </div>
+              </div>
+            ) : (
+            <>
             <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <h2 className="text-xl font-bold text-slate-900">Your Quizzes &amp; Polls</h2>
 
@@ -363,6 +431,8 @@ export function HomePage() {
                   );
                 })}
               </div>
+            )}
+            </>
             )}
           </section>
         </div>

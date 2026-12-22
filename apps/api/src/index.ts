@@ -2,11 +2,22 @@ import {
   SAMPLE_QUIZ_QUESTIONS,
   normalizeRoomCode,
   validateQuizInput,
+  type AuthUser,
   type CreateQuizInput,
   type LeaderboardEntry,
   type Quiz,
   type QuizSummary,
 } from "@panquiz/shared";
+import {
+  extractBearerToken,
+  generateSessionToken,
+  getSessionExpiry,
+  hashPassword,
+  isValidEmail,
+  normalizeEmail,
+  sha256Hex,
+  verifyPassword,
+} from "./auth";
 import type { Env } from "./types";
 export { QuizRoom } from "./quiz-room";
 
@@ -54,29 +65,71 @@ async function ensureDbReady(db: D1Database): Promise<void> {
         ended_at INTEGER NOT NULL
       )
     `),
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS users (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        email TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      )
+    `),
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS auth_sessions (
+        token_hash TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        created_at INTEGER NOT NULL
+      )
+    `),
   ]);
 
-  // Seed one ready-to-play demo quiz if the table is empty
-  const countRow = await db.prepare("SELECT COUNT(*) as count FROM quizzes").first<{ count: number }>();
-  if ((countRow?.count ?? 0) === 0) {
-    const now = Date.now();
-    await db
-      .prepare(
-        `INSERT INTO quizzes (id, title, description, questions_json, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)`
-      )
-      .bind(
-        "sample-general-quiz",
-        "Quick Tech & World Trivia",
-        "Ready-to-run 5-question sample MCQ quiz. Launch it live or edit it!",
-        JSON.stringify(SAMPLE_QUIZ_QUESTIONS),
-        now,
-        now
-      )
-      .run();
+  // Safely add owner_id column to existing tables if missing
+  const quizCols = await db.prepare("PRAGMA table_info(quizzes)").all<{ name: string }>();
+  if (!(quizCols.results ?? []).some((c) => c.name === "owner_id")) {
+    await db.prepare("ALTER TABLE quizzes ADD COLUMN owner_id TEXT").run();
+  }
+  const sessionCols = await db.prepare("PRAGMA table_info(sessions)").all<{ name: string }>();
+  if (!(sessionCols.results ?? []).some((c) => c.name === "owner_id")) {
+    await db.prepare("ALTER TABLE sessions ADD COLUMN owner_id TEXT").run();
   }
 
   dbReady = true;
+}
+
+async function getAuthUser(request: Request, db: D1Database): Promise<AuthUser | null> {
+  const token = extractBearerToken(request);
+  if (!token) return null;
+  const tokenHash = await sha256Hex(token);
+  const row = await db
+    .prepare(
+      `SELECT u.id, u.name, u.email, s.expires_at
+       FROM auth_sessions s
+       JOIN users u ON u.id = s.user_id
+       WHERE s.token_hash = ?`
+    )
+    .bind(tokenHash)
+    .first<{ id: string; name: string; email: string; expires_at: number }>();
+  if (!row) return null;
+  if (row.expires_at < Date.now()) {
+    await db.prepare("DELETE FROM auth_sessions WHERE token_hash = ?").bind(tokenHash).run();
+    return null;
+  }
+  return { id: row.id, name: row.name, email: row.email };
+}
+
+async function createSessionForUser(db: D1Database, userId: string): Promise<string> {
+  const token = generateSessionToken();
+  const tokenHash = await sha256Hex(token);
+  const now = Date.now();
+  await db
+    .prepare(
+      `INSERT INTO auth_sessions (token_hash, user_id, expires_at, created_at)
+       VALUES (?, ?, ?, ?)`
+    )
+    .bind(tokenHash, userId, getSessionExpiry(), now)
+    .run();
+  return token;
 }
 
 function generateRoomCode(): string {
@@ -155,6 +208,141 @@ export default {
       return json({ error: "Database initialization failed." }, 500);
     }
 
+    // ---- Auth Endpoints ----
+    if (pathname === "/api/auth/register" && request.method === "POST") {
+      let body: { name?: string; email?: string; password?: string };
+      try {
+        body = (await request.json()) as { name?: string; email?: string; password?: string };
+      } catch {
+        return json({ error: "Invalid JSON body." }, 400);
+      }
+
+      const name = (body.name ?? "").trim();
+      const email = normalizeEmail(body.email ?? "");
+      const password = body.password ?? "";
+
+      if (name.length < 2 || name.length > 50) {
+        return json({ error: "Name must be between 2 and 50 characters." }, 400);
+      }
+      if (!isValidEmail(email)) {
+        return json({ error: "Please enter a valid email address." }, 400);
+      }
+      if (password.length < 6) {
+        return json({ error: "Password must be at least 6 characters." }, 400);
+      }
+
+      const existing = await env.DB.prepare("SELECT id FROM users WHERE email = ?")
+        .bind(email)
+        .first<{ id: string }>();
+      if (existing) {
+        return json({ error: "An account with this email already exists." }, 409);
+      }
+
+      const userCountRow = await env.DB.prepare("SELECT COUNT(*) as count FROM users").first<{
+        count: number;
+      }>();
+      const isFirstUser = (userCountRow?.count ?? 0) === 0;
+
+      const userId = crypto.randomUUID();
+      const passwordHash = await hashPassword(password);
+      const now = Date.now();
+
+      await env.DB.prepare(
+        `INSERT INTO users (id, name, email, password_hash, created_at)
+         VALUES (?, ?, ?, ?, ?)`
+      )
+        .bind(userId, name, email, passwordHash, now)
+        .run();
+
+      // Let the very first account claim any pre-existing unowned quizzes
+      if (isFirstUser) {
+        await env.DB.prepare("UPDATE quizzes SET owner_id = ? WHERE owner_id IS NULL")
+          .bind(userId)
+          .run();
+        await env.DB.prepare("UPDATE sessions SET owner_id = ? WHERE owner_id IS NULL")
+          .bind(userId)
+          .run();
+      }
+
+      // Give every new user a starter sample quiz if they don't have any yet
+      const ownedCount = await env.DB.prepare(
+        "SELECT COUNT(*) as count FROM quizzes WHERE owner_id = ?"
+      )
+        .bind(userId)
+        .first<{ count: number }>();
+      if ((ownedCount?.count ?? 0) === 0) {
+        await env.DB.prepare(
+          `INSERT INTO quizzes (id, owner_id, title, description, questions_json, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
+        )
+          .bind(
+            `sample-${userId.slice(0, 8)}`,
+            userId,
+            "Quick Tech & World Trivia",
+            "Ready-to-run 5-question sample quiz. Host it live or edit it!",
+            JSON.stringify(SAMPLE_QUIZ_QUESTIONS),
+            now,
+            now
+          )
+          .run();
+      }
+
+      const token = await createSessionForUser(env.DB, userId);
+      const user: AuthUser = { id: userId, name, email };
+      return json({ user, token }, 201);
+    }
+
+    if (pathname === "/api/auth/login" && request.method === "POST") {
+      let body: { email?: string; password?: string };
+      try {
+        body = (await request.json()) as { email?: string; password?: string };
+      } catch {
+        return json({ error: "Invalid JSON body." }, 400);
+      }
+
+      const email = normalizeEmail(body.email ?? "");
+      const password = body.password ?? "";
+      if (!isValidEmail(email) || !password) {
+        return json({ error: "Email and password are required." }, 400);
+      }
+
+      const row = await env.DB.prepare(
+        "SELECT id, name, email, password_hash FROM users WHERE email = ?"
+      )
+        .bind(email)
+        .first<{ id: string; name: string; email: string; password_hash: string }>();
+      if (!row || !(await verifyPassword(password, row.password_hash))) {
+        return json({ error: "Invalid email or password." }, 401);
+      }
+
+      const token = await createSessionForUser(env.DB, row.id);
+      const user: AuthUser = { id: row.id, name: row.name, email: row.email };
+      return json({ user, token });
+    }
+
+    if (pathname === "/api/auth/logout" && request.method === "POST") {
+      const token = extractBearerToken(request);
+      if (token) {
+        const tokenHash = await sha256Hex(token);
+        await env.DB.prepare("DELETE FROM auth_sessions WHERE token_hash = ?")
+          .bind(tokenHash)
+          .run();
+      }
+      return json({ ok: true });
+    }
+
+    if (pathname === "/api/auth/me" && request.method === "GET") {
+      const user = await getAuthUser(request, env.DB);
+      if (!user) return json({ error: "Not authenticated." }, 401);
+      return json({ user });
+    }
+
+    // ---- All host/creator endpoints below require login ----
+    const currentUser = await getAuthUser(request, env.DB);
+    if (!currentUser) {
+      return json({ error: "Please sign in to continue." }, 401);
+    }
+
     // ---- Create Live Room ----
     if (pathname === "/api/rooms" && request.method === "POST") {
       let body: { quizId?: string; quiz?: CreateQuizInput };
@@ -167,11 +355,12 @@ export default {
       let quiz: Quiz | null = null;
       if (body.quizId) {
         const row = await env.DB.prepare(
-          "SELECT id, title, description, questions_json, created_at, updated_at FROM quizzes WHERE id = ?"
+          "SELECT id, owner_id, title, description, questions_json, created_at, updated_at FROM quizzes WHERE id = ?"
         )
           .bind(body.quizId)
           .first<{
             id: string;
+            owner_id: string | null;
             title: string;
             description: string;
             questions_json: string;
@@ -180,6 +369,9 @@ export default {
           }>();
         if (!row) {
           return json({ error: "Quiz not found." }, 404);
+        }
+        if (row.owner_id !== currentUser.id) {
+          return json({ error: "You do not have access to this item." }, 403);
         }
         quiz = rowToQuiz(row);
       } else if (body.quiz) {
@@ -220,11 +412,13 @@ export default {
       return json({ error: "Could not allocate a unique room code. Try again." }, 503);
     }
 
-    // ---- List Quizzes ----
+    // ---- List Quizzes (only owned by currentUser) ----
     if (pathname === "/api/quizzes" && request.method === "GET") {
       const result = await env.DB.prepare(
-        "SELECT id, title, description, questions_json, updated_at FROM quizzes ORDER BY updated_at DESC"
-      ).all<{
+        "SELECT id, title, description, questions_json, updated_at FROM quizzes WHERE owner_id = ? ORDER BY updated_at DESC"
+      )
+        .bind(currentUser.id)
+        .all<{
         id: string;
         title: string;
         description: string;
@@ -281,10 +475,18 @@ export default {
       }));
 
       await env.DB.prepare(
-        `INSERT INTO quizzes (id, title, description, questions_json, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)`
+        `INSERT INTO quizzes (id, owner_id, title, description, questions_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
       )
-        .bind(id, body.title.trim(), (body.description ?? "").trim(), JSON.stringify(cleanQuestions), now, now)
+        .bind(
+          id,
+          currentUser.id,
+          body.title.trim(),
+          (body.description ?? "").trim(),
+          JSON.stringify(cleanQuestions),
+          now,
+          now
+        )
         .run();
 
       const created: Quiz = {
@@ -305,11 +507,12 @@ export default {
 
       if (request.method === "GET") {
         const row = await env.DB.prepare(
-          "SELECT id, title, description, questions_json, created_at, updated_at FROM quizzes WHERE id = ?"
+          "SELECT id, owner_id, title, description, questions_json, created_at, updated_at FROM quizzes WHERE id = ?"
         )
           .bind(quizId)
           .first<{
             id: string;
+            owner_id: string | null;
             title: string;
             description: string;
             questions_json: string;
@@ -317,6 +520,9 @@ export default {
             updated_at: number;
           }>();
         if (!row) return json({ error: "Quiz not found." }, 404);
+        if (row.owner_id !== currentUser.id) {
+          return json({ error: "You do not have access to this item." }, 403);
+        }
         return json({ quiz: rowToQuiz(row) });
       }
 
@@ -330,10 +536,15 @@ export default {
         const error = validateQuizInput(body);
         if (error) return json({ error }, 400);
 
-        const existing = await env.DB.prepare("SELECT created_at FROM quizzes WHERE id = ?")
+        const existing = await env.DB.prepare(
+          "SELECT owner_id, created_at FROM quizzes WHERE id = ?"
+        )
           .bind(quizId)
-          .first<{ created_at: number }>();
+          .first<{ owner_id: string | null; created_at: number }>();
         if (!existing) return json({ error: "Quiz not found." }, 404);
+        if (existing.owner_id !== currentUser.id) {
+          return json({ error: "You do not have access to this item." }, 403);
+        }
 
         const now = Date.now();
         const cleanQuestions = body.questions.map((q, idx) => ({
@@ -364,7 +575,9 @@ export default {
       }
 
       if (request.method === "DELETE") {
-        await env.DB.prepare("DELETE FROM quizzes WHERE id = ?").bind(quizId).run();
+        await env.DB.prepare("DELETE FROM quizzes WHERE id = ? AND owner_id = ?")
+          .bind(quizId, currentUser.id)
+          .run();
         return json({ ok: true });
       }
     }
@@ -373,8 +586,10 @@ export default {
     if (pathname === "/api/sessions" && request.method === "GET") {
       const result = await env.DB.prepare(
         `SELECT id, quiz_id, quiz_title, room_code, player_count, question_count, started_at, ended_at
-         FROM sessions ORDER BY ended_at DESC LIMIT 30`
-      ).all();
+         FROM sessions WHERE owner_id = ? ORDER BY ended_at DESC LIMIT 30`
+      )
+        .bind(currentUser.id)
+        .all();
       return json({ sessions: result.results ?? [] });
     }
 
@@ -383,12 +598,15 @@ export default {
     if (csvMatch && request.method === "GET") {
       const sessionId = csvMatch[1];
       const row = await env.DB.prepare(
-        "SELECT quiz_title, room_code, results_json FROM sessions WHERE id = ?"
+        "SELECT owner_id, quiz_title, room_code, results_json FROM sessions WHERE id = ?"
       )
         .bind(sessionId)
-        .first<{ quiz_title: string; room_code: string; results_json: string }>();
+        .first<{ owner_id: string | null; quiz_title: string; room_code: string; results_json: string }>();
 
       if (!row) return json({ error: "Session not found." }, 404);
+      if (row.owner_id !== currentUser.id) {
+        return json({ error: "You do not have access to this session." }, 403);
+      }
 
       const standings = JSON.parse(row.results_json) as LeaderboardEntry[];
       const lines = [

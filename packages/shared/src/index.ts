@@ -1,5 +1,16 @@
 export type QuestionType = "mcq" | "poll";
 
+export interface AuthUser {
+  id: string;
+  name: string;
+  email: string;
+}
+
+export interface AuthResponse {
+  user: AuthUser;
+  token: string;
+}
+
 export const REACTION_EMOJIS = ["🔥", "👏", "😂", "😮", "❤️", "🎉"] as const;
 export type ReactionEmoji = (typeof REACTION_EMOJIS)[number];
 

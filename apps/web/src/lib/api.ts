@@ -1,6 +1,32 @@
-import type { CreateQuizInput, LeaderboardEntry, PollSummary, Quiz, QuizSummary } from "@panquiz/shared";
+import type {
+  AuthResponse,
+  AuthUser,
+  CreateQuizInput,
+  LeaderboardEntry,
+  PollSummary,
+  Quiz,
+  QuizSummary,
+} from "@panquiz/shared";
 
 const API_BASE = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, "") ?? "";
+const AUTH_TOKEN_KEY = "panquiz_auth_token";
+
+export function getAuthToken(): string | null {
+  try {
+    return localStorage.getItem(AUTH_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setAuthToken(token: string | null): void {
+  try {
+    if (token) localStorage.setItem(AUTH_TOKEN_KEY, token);
+    else localStorage.removeItem(AUTH_TOKEN_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export function getApiUrl(path: string): string {
   return `${API_BASE}${path}`;
@@ -16,9 +42,15 @@ export function getRoomWsUrl(code: string): string {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = getAuthToken();
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...((init?.headers as Record<string, string> | undefined) ?? {}),
+  };
   const res = await fetch(getApiUrl(path), {
-    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
     ...init,
+    headers,
   });
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) {
@@ -28,6 +60,18 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  register: (name: string, email: string, password: string) =>
+    request<AuthResponse>("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify({ name, email, password }),
+    }),
+  login: (email: string, password: string) =>
+    request<AuthResponse>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    }),
+  logout: () => request<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
+  me: () => request<{ user: AuthUser }>("/api/auth/me"),
   listQuizzes: () => request<{ quizzes: QuizSummary[] }>("/api/quizzes"),
   getQuiz: (id: string) => request<{ quiz: Quiz }>(`/api/quizzes/${id}`),
   createQuiz: (input: CreateQuizInput) =>

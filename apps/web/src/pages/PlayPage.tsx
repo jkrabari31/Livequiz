@@ -257,6 +257,20 @@ export function PlayPage() {
     });
   };
 
+  const handleResetToJoin = () => {
+    unmountedRef.current = true;
+    wsRef.current?.close();
+    wsRef.current = null;
+    setState(null);
+    setEndedSummary(null);
+    setJoinedCode(null);
+    setCodeInput("");
+    setKickedMsg("");
+    setFormError("");
+    setConnStatus("idle");
+    navigate("/play", { replace: true });
+  };
+
   if (kickedMsg) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50 p-4">
@@ -265,10 +279,10 @@ export function PlayPage() {
           <h1 className="mb-2 text-xl font-bold text-slate-900">Disconnected</h1>
           <p className="mb-6 text-sm text-slate-500">{kickedMsg}</p>
           <button
-            onClick={() => navigate("/")}
+            onClick={handleResetToJoin}
             className="w-full cursor-pointer rounded-2xl bg-indigo-600 py-3 font-bold text-white"
           >
-            Back Home
+            Back to Join
           </button>
         </div>
       </div>
@@ -631,10 +645,10 @@ export function PlayPage() {
               All votes are anonymous. Check the presenter&apos;s screen for the final poll results.
             </p>
             <button
-              onClick={() => navigate("/")}
+              onClick={handleResetToJoin}
               className="mt-8 w-full cursor-pointer rounded-2xl bg-indigo-600 py-3.5 text-sm font-bold text-white shadow-sm hover:bg-indigo-700"
             >
-              Back Home
+              Join Another Session
             </button>
           </div>
         )}
@@ -664,7 +678,7 @@ export function PlayPage() {
             </div>
 
             <button
-              onClick={() => navigate("/")}
+              onClick={handleResetToJoin}
               className="mt-8 w-full cursor-pointer rounded-2xl bg-indigo-600 py-3.5 text-sm font-bold text-white shadow-sm hover:bg-indigo-700"
             >
               Join Another Quiz
