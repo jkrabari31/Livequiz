@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
-  Zap,
   Lock,
   CheckCircle2,
   XCircle,
@@ -294,10 +293,12 @@ export function PlayPage() {
       <div className="flex min-h-screen flex-col items-center justify-center bg-slate-50 p-4">
         <div className="w-full max-w-sm">
           <div className="mb-6 flex items-center justify-center gap-2.5">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-600 shadow-sm">
-              <Zap className="h-5 w-5 text-white" />
-            </div>
-            <span className="text-xl font-extrabold text-slate-900">PanQuiz Live</span>
+            <img
+              src="/logo.png"
+              alt="jkquiz.com logo"
+              className="h-12 w-12 rounded-xl bg-white object-contain p-0.5 shadow-sm ring-1 ring-slate-200/80"
+            />
+            <span className="text-xl font-extrabold text-slate-900">jkquiz.com</span>
           </div>
 
           <form

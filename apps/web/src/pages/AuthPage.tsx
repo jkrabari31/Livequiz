@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
-import { Zap, ArrowLeft, Loader2, LogIn, UserPlus } from "lucide-react";
+import { ArrowLeft, Loader2, LogIn, UserPlus } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 
 export function AuthPage({ initialMode = "login" }: { initialMode?: "login" | "register" }) {
@@ -34,7 +34,7 @@ export function AuthPage({ initialMode = "login" }: { initialMode?: "login" | "r
   };
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-slate-50 px-4 py-10">
+    <div className="bg-app-gradient flex min-h-screen flex-col items-center justify-center px-4 py-10">
       <div className="w-full max-w-md">
         <button
           onClick={() => navigate("/")}
@@ -44,11 +44,13 @@ export function AuthPage({ initialMode = "login" }: { initialMode?: "login" | "r
           Back to Home
         </button>
 
-        <div className="rounded-3xl border border-slate-200 bg-white p-7 shadow-sm sm:p-8">
+        <div className="rounded-3xl border border-white/80 bg-white/85 p-7 shadow-xl shadow-indigo-100/70 backdrop-blur-md sm:p-8">
           <div className="mb-6 flex items-center gap-2.5">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-600 shadow-sm">
-              <Zap className="h-5 w-5 text-white" />
-            </div>
+            <img
+              src="/logo.png"
+              alt="jkquiz.com logo"
+              className="h-12 w-12 rounded-xl bg-white object-contain p-0.5 shadow-sm ring-1 ring-slate-200/80"
+            />
             <div>
               <h1 className="text-xl font-extrabold text-slate-900">
                 {isRegister ? "Create Host Account" : "Host Sign In"}
