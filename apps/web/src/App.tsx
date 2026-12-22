@@ -9,7 +9,8 @@ export function App() {
     <BrowserRouter>
       <Routes>
         <Route path="/" element={<HomePage />} />
-        <Route path="/create" element={<QuizEditorPage />} />
+        <Route path="/create" element={<QuizEditorPage mode="mcq" />} />
+        <Route path="/create-poll" element={<QuizEditorPage mode="poll" />} />
         <Route path="/edit/:id" element={<QuizEditorPage />} />
         <Route path="/host/:code" element={<HostPage />} />
         <Route path="/play" element={<PlayPage />} />

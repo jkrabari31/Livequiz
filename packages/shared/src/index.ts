@@ -40,6 +40,7 @@ export interface QuizSummary {
   title: string;
   description: string;
   questionCount: number;
+  isPoll?: boolean;
   updatedAt: number;
 }
 

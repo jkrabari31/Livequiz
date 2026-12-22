@@ -9,6 +9,7 @@ import {
   ArrowRight,
   Loader2,
   HelpCircle,
+  BarChart2,
 } from "lucide-react";
 import { normalizeRoomCode, type QuizSummary } from "@panquiz/shared";
 import { api } from "../lib/api";
@@ -89,13 +90,22 @@ export function HomePage() {
             </span>
           </div>
 
-          <button
-            onClick={() => navigate("/create")}
-            className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 active:scale-[0.98]"
-          >
-            <Plus className="h-4 w-4" />
-            Create Quiz
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => navigate("/create-poll")}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-teal-600 px-3.5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-teal-700 active:scale-[0.98]"
+            >
+              <BarChart2 className="h-4 w-4" />
+              Create Poll
+            </button>
+            <button
+              onClick={() => navigate("/create")}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 active:scale-[0.98]"
+            >
+              <Plus className="h-4 w-4" />
+              Create Quiz
+            </button>
+          </div>
         </div>
       </header>
 
@@ -134,12 +144,12 @@ export function HomePage() {
             </form>
           </section>
 
-          {/* Right Column: Your Quizzes */}
+          {/* Right Column: Your Quizzes & Polls */}
           <section className="lg:col-span-8">
             <div className="mb-4 flex items-center justify-between">
-              <h2 className="text-xl font-bold text-slate-900">Your Quizzes</h2>
+              <h2 className="text-xl font-bold text-slate-900">Your Quizzes &amp; Polls</h2>
               <span className="rounded-full bg-slate-200/70 px-3 py-1 text-xs font-semibold text-slate-600">
-                {quizzes.length} {quizzes.length === 1 ? "quiz" : "quizzes"}
+                {quizzes.length} {quizzes.length === 1 ? "item" : "items"}
               </span>
             </div>
 
@@ -159,34 +169,58 @@ export function HomePage() {
                 <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600">
                   <HelpCircle className="h-6 w-6" />
                 </div>
-                <h3 className="text-base font-bold text-slate-900">No quizzes yet</h3>
+                <h3 className="text-base font-bold text-slate-900">No quizzes or polls yet</h3>
                 <p className="mt-1 text-sm text-slate-500">
-                  Create your first quiz to start hosting live sessions.
+                  Create a quiz or live poll to start hosting sessions.
                 </p>
-                <button
-                  onClick={() => navigate("/create")}
-                  className="mt-5 inline-flex cursor-pointer items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700"
-                >
-                  <Plus className="h-4 w-4" />
-                  Create Quiz
-                </button>
+                <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                  <button
+                    onClick={() => navigate("/create-poll")}
+                    className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-teal-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-teal-700"
+                  >
+                    <BarChart2 className="h-4 w-4" />
+                    Create Poll
+                  </button>
+                  <button
+                    onClick={() => navigate("/create")}
+                    className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700"
+                  >
+                    <Plus className="h-4 w-4" />
+                    Create Quiz
+                  </button>
+                </div>
               </div>
             ) : (
               <div className="grid gap-4 sm:grid-cols-2">
-                {quizzes.map((quiz) => (
+                {quizzes.map((quiz) => {
+                  const isPoll = Boolean(quiz.isPoll);
+                  return (
                   <div
                     key={quiz.id}
-                    className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-indigo-300 hover:shadow-md"
+                    className={`flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:shadow-md ${
+                      isPoll ? "hover:border-teal-300" : "hover:border-indigo-300"
+                    }`}
                   >
                     <div>
-                      <div className="mb-2 flex items-start justify-between gap-3">
+                      <div className="mb-2 flex items-start justify-between gap-2">
                         <h3 className="text-base font-bold text-slate-900">{quiz.title}</h3>
-                        <span className="shrink-0 rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-700">
-                          {quiz.questionCount} {quiz.questionCount === 1 ? "question" : "questions"}
-                        </span>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                              isPoll
+                                ? "bg-teal-50 text-teal-700"
+                                : "bg-indigo-50 text-indigo-700"
+                            }`}
+                          >
+                            {isPoll ? "Poll" : "Quiz"}
+                          </span>
+                          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
+                            {quiz.questionCount}
+                          </span>
+                        </div>
                       </div>
                       <p className="line-clamp-2 text-sm text-slate-500">
-                        {quiz.description || "Multiple choice quiz"}
+                        {quiz.description || (isPoll ? "Anonymous live poll" : "Multiple choice quiz")}
                       </p>
                     </div>
 
@@ -194,32 +228,37 @@ export function HomePage() {
                       <button
                         onClick={() => void handleLaunch(quiz.id)}
                         disabled={launchingId === quiz.id}
-                        className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-60"
+                        className={`flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-3 py-2.5 text-sm font-semibold text-white transition disabled:opacity-60 ${
+                          isPoll
+                            ? "bg-teal-600 hover:bg-teal-700"
+                            : "bg-indigo-600 hover:bg-indigo-700"
+                        }`}
                       >
                         {launchingId === quiz.id ? (
                           <Loader2 className="h-4 w-4 animate-spin" />
                         ) : (
                           <Play className="h-4 w-4 fill-current" />
                         )}
-                        Host Live
+                        {isPoll ? "Start Poll" : "Host Live"}
                       </button>
                       <button
                         onClick={() => navigate(`/edit/${quiz.id}`)}
-                        title="Edit quiz"
+                        title={isPoll ? "Edit poll" : "Edit quiz"}
                         className="cursor-pointer rounded-xl border border-slate-200 bg-white p-2.5 text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900"
                       >
                         <Pencil className="h-4 w-4" />
                       </button>
                       <button
                         onClick={() => void handleDelete(quiz)}
-                        title="Delete quiz"
+                        title={isPoll ? "Delete poll" : "Delete quiz"}
                         className="cursor-pointer rounded-xl border border-slate-200 bg-white p-2.5 text-slate-500 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </section>

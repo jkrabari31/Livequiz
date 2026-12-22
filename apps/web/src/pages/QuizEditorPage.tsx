@@ -12,35 +12,37 @@ import {
   Award,
   Upload,
   Download,
-  BarChart2,
 } from "lucide-react";
-import { validateQuizInput, type QuizQuestion } from "@panquiz/shared";
+import { validateQuizInput, type QuestionType, type QuizQuestion } from "@panquiz/shared";
 import { api } from "../lib/api";
 import { downloadSampleQuizCsv, parseQuestionsCsv } from "../lib/csv";
 import { OPTION_STYLES, saveHostToken } from "../lib/constants";
 
-function makeEmptyQuestion(index: number): QuizQuestion {
+function makeEmptyQuestion(index: number, mode: QuestionType): QuizQuestion {
   return {
     id: `q-${Date.now()}-${index}`,
-    type: "mcq",
+    type: mode,
     prompt: "",
     options: ["", "", "", ""],
-    correctAnswer: 0,
+    correctAnswer: mode === "poll" ? -1 : 0,
     timeLimitSec: 15,
     points: 1000,
   };
 }
 
-export function QuizEditorPage() {
+export function QuizEditorPage({ mode = "mcq" }: { mode?: QuestionType }) {
   const { id } = useParams<{ id: string }>();
   const isEditing = Boolean(id);
   const navigate = useNavigate();
+
+  const [editorMode, setEditorMode] = useState<QuestionType>(mode);
+  const isPollMode = editorMode === "poll";
 
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [globalTimeLimitSec, setGlobalTimeLimitSec] = useState(15);
   const [globalPoints, setGlobalPoints] = useState(1000);
-  const [questions, setQuestions] = useState<QuizQuestion[]>([makeEmptyQuestion(1)]);
+  const [questions, setQuestions] = useState<QuizQuestion[]>([makeEmptyQuestion(1, mode)]);
   const [loading, setLoading] = useState(isEditing);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -91,13 +93,24 @@ export function QuizEditorPage() {
   };
 
   useEffect(() => {
-    if (!id) return;
+    if (!id) {
+      setEditorMode(mode);
+      setTitle("");
+      setDescription("");
+      setQuestions([makeEmptyQuestion(1, mode)]);
+      setError("");
+      setImportNotice(null);
+      return;
+    }
     let cancelled = false;
     setLoading(true);
     api
       .getQuiz(id)
       .then(({ quiz }) => {
         if (cancelled) return;
+        const detectedPoll =
+          quiz.questions.length > 0 && quiz.questions.every((q) => q.type === "poll");
+        setEditorMode(detectedPoll ? "poll" : "mcq");
         setTitle(quiz.title);
         setDescription(quiz.description);
         setQuestions(quiz.questions);
@@ -107,7 +120,7 @@ export function QuizEditorPage() {
         }
       })
       .catch((err) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : "Could not load quiz.");
+        if (!cancelled) setError(err instanceof Error ? err.message : "Could not load.");
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -115,7 +128,7 @@ export function QuizEditorPage() {
     return () => {
       cancelled = true;
     };
-  }, [id]);
+  }, [id, mode]);
 
   const updateQuestion = (index: number, patch: Partial<QuizQuestion>) => {
     setQuestions((prev) => prev.map((q, i) => (i === index ? { ...q, ...patch } : q)));
@@ -164,6 +177,8 @@ export function QuizEditorPage() {
   const saveQuiz = async (launchAfter: boolean) => {
     const syncedQuestions = questions.map((q) => ({
       ...q,
+      type: editorMode,
+      correctAnswer: isPollMode ? -1 : q.correctAnswer >= 0 ? q.correctAnswer : 0,
       timeLimitSec: globalTimeLimitSec,
       points: globalPoints,
     }));
@@ -231,23 +246,42 @@ export function QuizEditorPage() {
               type="button"
               disabled={saving}
               onClick={() => void saveQuiz(true)}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-60"
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold text-white shadow-sm transition disabled:opacity-60 ${
+                isPollMode
+                  ? "bg-teal-600 hover:bg-teal-700"
+                  : "bg-indigo-600 hover:bg-indigo-700"
+              }`}
             >
               {saving ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
                 <Play className="h-4 w-4 fill-current" />
               )}
-              Save &amp; Host
+              {isPollMode ? "Save & Start Poll" : "Save & Host"}
             </button>
           </div>
         </div>
       </header>
 
       <main className="mx-auto max-w-4xl px-4 py-8 sm:px-6">
-        <h1 className="mb-6 text-2xl font-bold text-slate-900">
-          {isEditing ? "Edit Quiz" : "Create New Quiz"}
-        </h1>
+        <div className="mb-6 flex items-center gap-3">
+          <h1 className="text-2xl font-bold text-slate-900">
+            {isEditing
+              ? isPollMode
+                ? "Edit Poll"
+                : "Edit Quiz"
+              : isPollMode
+                ? "Create New Poll"
+                : "Create New Quiz"}
+          </h1>
+          <span
+            className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
+              isPollMode ? "bg-teal-50 text-teal-700" : "bg-indigo-50 text-indigo-700"
+            }`}
+          >
+            {isPollMode ? "Anonymous Voting" : "Scored Quiz"}
+          </span>
+        </div>
 
         {error && (
           <div className="mb-5 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-700">
@@ -271,53 +305,55 @@ export function QuizEditorPage() {
           </div>
         )}
 
-        {/* CSV Bulk Import Bar */}
-        <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-sm">
-          <div>
-            <div className="text-sm font-bold text-slate-900">Import Questions from CSV</div>
-            <p className="text-xs text-slate-500">
-              All imported questions use the global timer ({globalTimeLimitSec}s) and points ({globalPoints} pts).
-            </p>
-          </div>
+        {/* CSV Bulk Import Bar (Quiz mode only) */}
+        {!isPollMode && (
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-sm">
+            <div>
+              <div className="text-sm font-bold text-slate-900">Import Questions from CSV</div>
+              <p className="text-xs text-slate-500">
+                All imported questions use the global timer ({globalTimeLimitSec}s) and points ({globalPoints} pts).
+              </p>
+            </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".csv,text/csv"
-              onChange={(e) => void handleCsvFileChange(e)}
-              className="hidden"
-            />
-            <button
-              type="button"
-              onClick={downloadSampleQuizCsv}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
-            >
-              <Download className="h-3.5 w-3.5" />
-              Sample CSV
-            </button>
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-slate-800"
-            >
-              <Upload className="h-3.5 w-3.5" />
-              Import CSV
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".csv,text/csv"
+                onChange={(e) => void handleCsvFileChange(e)}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={downloadSampleQuizCsv}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Sample CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-slate-800"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                Import CSV
+              </button>
+            </div>
           </div>
-        </div>
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-6">
           <div className="space-y-4 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
             <div>
               <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
-                Quiz Title *
+                {isPollMode ? "Poll Title *" : "Quiz Title *"}
               </label>
               <input
                 type="text"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="e.g., Weekly Team Trivia"
+                placeholder={isPollMode ? "e.g., Team Lunch Vote" : "e.g., Weekly Team Trivia"}
                 className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-base font-semibold text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-4 focus:ring-indigo-100"
               />
             </div>
@@ -329,16 +365,18 @@ export function QuizEditorPage() {
                 type="text"
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="Add a short note about this quiz"
+                placeholder={
+                  isPollMode ? "Add a short note about this poll" : "Add a short note about this quiz"
+                }
                 className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-4 focus:ring-indigo-100"
               />
             </div>
 
-            <div className="grid gap-4 border-t border-slate-100 pt-4 sm:grid-cols-2">
+            <div className={`grid gap-4 border-t border-slate-100 pt-4 ${isPollMode ? "sm:grid-cols-1" : "sm:grid-cols-2"}`}>
               <div>
                 <label className="mb-1.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-500">
-                  <Clock className="h-3.5 w-3.5 text-indigo-600" />
-                  Timer (All Questions)
+                  <Clock className={`h-3.5 w-3.5 ${isPollMode ? "text-teal-600" : "text-indigo-600"}`} />
+                  {isPollMode ? "Timer (All Polls)" : "Timer (All Questions)"}
                 </label>
                 <select
                   value={globalTimeLimitSec}
@@ -353,23 +391,25 @@ export function QuizEditorPage() {
                 </select>
               </div>
 
-              <div>
-                <label className="mb-1.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-500">
-                  <Award className="h-3.5 w-3.5 text-amber-500" />
-                  Points (All Questions)
-                </label>
-                <select
-                  value={globalPoints}
-                  onChange={(e) => handleGlobalPointsChange(Number(e.target.value))}
-                  className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm font-semibold text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none focus:ring-4 focus:ring-indigo-100"
-                >
-                  {[500, 1000, 1500, 2000].map((pts) => (
-                    <option key={pts} value={pts}>
-                      {pts} points
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {!isPollMode && (
+                <div>
+                  <label className="mb-1.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-500">
+                    <Award className="h-3.5 w-3.5 text-amber-500" />
+                    Points (All Questions)
+                  </label>
+                  <select
+                    value={globalPoints}
+                    onChange={(e) => handleGlobalPointsChange(Number(e.target.value))}
+                    className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm font-semibold text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none focus:ring-4 focus:ring-indigo-100"
+                  >
+                    {[500, 1000, 1500, 2000].map((pts) => (
+                      <option key={pts} value={pts}>
+                        {pts} points
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
           </div>
 
@@ -378,89 +418,50 @@ export function QuizEditorPage() {
               key={q.id}
               className="animate-pop-in space-y-4 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm"
             >
-              <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5">
                   <span
                     className={`flex h-7 w-7 items-center justify-center rounded-lg text-xs font-bold text-white ${
-                      q.type === "poll" ? "bg-teal-600" : "bg-indigo-600"
+                      isPollMode ? "bg-teal-600" : "bg-indigo-600"
                     }`}
                   >
                     {qIdx + 1}
                   </span>
                   <span className="text-sm font-bold text-slate-900">
-                    {q.type === "poll" ? `Poll ${qIdx + 1}` : `Question ${qIdx + 1}`}
+                    {isPollMode ? `Poll ${qIdx + 1}` : `Question ${qIdx + 1}`}
                   </span>
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-0.5 text-xs font-semibold">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateQuestion(qIdx, {
-                          type: "mcq",
-                          correctAnswer: q.correctAnswer >= 0 ? q.correctAnswer : 0,
-                        })
-                      }
-                      className={`cursor-pointer rounded-lg px-2.5 py-1 transition ${
-                        q.type !== "poll"
-                          ? "bg-white text-indigo-700 shadow-xs"
-                          : "text-slate-500 hover:text-slate-800"
-                      }`}
-                    >
-                      Quiz
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateQuestion(qIdx, {
-                          type: "poll",
-                          correctAnswer: -1,
-                        })
-                      }
-                      className={`inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 transition ${
-                        q.type === "poll"
-                          ? "bg-white text-teal-700 shadow-xs"
-                          : "text-slate-500 hover:text-slate-800"
-                      }`}
-                    >
-                      <BarChart2 className="h-3.5 w-3.5" />
-                      Poll
-                    </button>
-                  </div>
-
-                  {questions.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => setQuestions((prev) => prev.filter((_, i) => i !== qIdx))}
-                      className="cursor-pointer rounded-xl p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
-                      title="Delete question"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  )}
-                </div>
+                {questions.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => setQuestions((prev) => prev.filter((_, i) => i !== qIdx))}
+                    className="cursor-pointer rounded-xl p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
+                    title={isPollMode ? "Delete poll" : "Delete question"}
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                )}
               </div>
 
               <textarea
                 rows={2}
                 value={q.prompt}
                 onChange={(e) => updateQuestion(qIdx, { prompt: e.target.value })}
-                placeholder="Type your question here..."
+                placeholder={isPollMode ? "Type your poll question here..." : "Type your question here..."}
                 className="w-full resize-none rounded-2xl border border-slate-300 bg-white px-4 py-3 text-base font-medium text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-4 focus:ring-indigo-100"
               />
 
               <div className="space-y-2.5">
                 <div className="text-xs font-medium text-slate-500">
-                  {q.type === "poll"
-                    ? "Live Poll — No right answer or points"
+                  {isPollMode
+                    ? "Options for audience voting (no right answer)"
                     : "Select the checkmark next to the correct answer"}
                 </div>
                 <div className="grid gap-3 sm:grid-cols-2">
                   {q.options.map((opt, optIdx) => {
                     const style = OPTION_STYLES[optIdx] ?? OPTION_STYLES[0];
-                    const isPoll = q.type === "poll";
-                    const isCorrect = !isPoll && q.correctAnswer === optIdx;
+                    const isCorrect = !isPollMode && q.correctAnswer === optIdx;
                     return (
                       <div
                         key={optIdx}
@@ -470,7 +471,7 @@ export function QuizEditorPage() {
                             : "border-slate-200 bg-slate-50"
                         }`}
                       >
-                        {!isPoll && (
+                        {!isPollMode && (
                           <button
                             type="button"
                             onClick={() => updateQuestion(qIdx, { correctAnswer: optIdx })}
@@ -529,16 +530,20 @@ export function QuizEditorPage() {
               setQuestions((prev) => [
                 ...prev,
                 {
-                  ...makeEmptyQuestion(prev.length + 1),
+                  ...makeEmptyQuestion(prev.length + 1, editorMode),
                   timeLimitSec: globalTimeLimitSec,
                   points: globalPoints,
                 },
               ])
             }
-            className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-slate-300 bg-white py-4 text-sm font-semibold text-slate-600 transition hover:border-indigo-400 hover:bg-indigo-50/40 hover:text-indigo-700"
+            className={`flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-slate-300 bg-white py-4 text-sm font-semibold text-slate-600 transition ${
+              isPollMode
+                ? "hover:border-teal-400 hover:bg-teal-50/40 hover:text-teal-700"
+                : "hover:border-indigo-400 hover:bg-indigo-50/40 hover:text-indigo-700"
+            }`}
           >
             <Plus className="h-4 w-4" />
-            Add Question
+            {isPollMode ? "Add Poll" : "Add Question"}
           </button>
         </form>
       </main>

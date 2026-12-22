@@ -234,9 +234,13 @@ export default {
 
       const quizzes: QuizSummary[] = (result.results ?? []).map((row) => {
         let questionCount = 0;
+        let isPoll = false;
         try {
-          const parsed = JSON.parse(row.questions_json) as unknown[];
-          questionCount = Array.isArray(parsed) ? parsed.length : 0;
+          const parsed = JSON.parse(row.questions_json) as Array<{ type?: string }>;
+          if (Array.isArray(parsed)) {
+            questionCount = parsed.length;
+            isPoll = parsed.length > 0 && parsed.every((q) => q?.type === "poll");
+          }
         } catch {
           questionCount = 0;
         }
@@ -245,6 +249,7 @@ export default {
           title: row.title,
           description: row.description,
           questionCount,
+          isPoll,
           updatedAt: row.updated_at,
         };
       });
