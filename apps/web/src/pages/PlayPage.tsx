@@ -353,6 +353,8 @@ export function PlayPage() {
   }
 
   const reveal = state.lastReveal;
+  const isPollQuestion = state.currentQuestion?.type === "poll";
+  const isPollReveal = Boolean(reveal && (reveal.questionType === "poll" || isPollQuestion));
   const isLocked = state.phase === "question" && state.lockedOption !== null;
   const showReactionsBar =
     state.phase === "lobby" ||
@@ -439,19 +441,35 @@ export function PlayPage() {
             </div>
 
             {isLocked ? (
-              <div className="animate-pop-in flex flex-1 flex-col items-center justify-center rounded-3xl border border-indigo-200 bg-white p-8 text-center shadow-sm">
-                <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600">
+              <div
+                className={`animate-pop-in flex flex-1 flex-col items-center justify-center rounded-3xl border bg-white p-8 text-center shadow-sm ${
+                  isPollQuestion ? "border-teal-200" : "border-indigo-200"
+                }`}
+              >
+                <div
+                  className={`mb-4 flex h-16 w-16 items-center justify-center rounded-2xl ${
+                    isPollQuestion ? "bg-teal-50 text-teal-600" : "bg-indigo-50 text-indigo-600"
+                  }`}
+                >
                   <Lock className="h-8 w-8" />
                 </div>
-                <h2 className="text-2xl font-extrabold text-slate-900">Answer Saved</h2>
+                <h2 className="text-2xl font-extrabold text-slate-900">
+                  {isPollQuestion ? "Vote Submitted!" : "Answer Saved"}
+                </h2>
                 <p className="mt-2 text-sm text-slate-600">
-                  You selected{" "}
-                  <span className="font-bold text-indigo-600">
+                  {isPollQuestion ? "You voted for " : "You selected "}
+                  <span
+                    className={`font-bold ${
+                      isPollQuestion ? "text-teal-600" : "text-indigo-600"
+                    }`}
+                  >
                     Option {OPTION_STYLES[state.lockedOption ?? 0]?.label}
                   </span>
                 </p>
                 <p className="mt-4 text-xs font-medium text-slate-500">
-                  Result shows when timer ends ({countdown.remainingSec}s)
+                  {isPollQuestion
+                    ? `Poll results show when timer ends (${countdown.remainingSec}s)`
+                    : `Result shows when timer ends (${countdown.remainingSec}s)`}
                 </p>
               </div>
             ) : (
@@ -492,15 +510,15 @@ export function PlayPage() {
           </div>
         )}
 
-        {state.phase === "reveal" && reveal && reveal.questionType === "poll" && (
+        {state.phase === "reveal" && reveal && isPollReveal && (
           <div className="animate-pop-in mx-auto flex w-full max-w-lg flex-1 flex-col items-center justify-center rounded-3xl bg-teal-600 p-7 text-center text-white shadow-lg">
             <CheckCircle2 className="mb-3 h-16 w-16" />
             <h1 className="text-3xl font-black tracking-tight">
-              {reveal.selectedOption === null ? "Voting Closed" : "Vote Recorded!"}
+              {reveal.selectedOption === null ? "Voting Closed" : "Thanks for Voting!"}
             </h1>
             {reveal.selectedOption !== null && (
               <p className="mt-2 text-sm font-semibold text-teal-50">
-                You voted for Option {OPTION_STYLES[reveal.selectedOption]?.label}
+                Your response has been recorded (Option {OPTION_STYLES[reveal.selectedOption]?.label})
               </p>
             )}
             {reveal.counts && state.currentQuestion && (
@@ -535,7 +553,7 @@ export function PlayPage() {
           </div>
         )}
 
-        {state.phase === "reveal" && reveal && reveal.questionType !== "poll" && (
+        {state.phase === "reveal" && reveal && !isPollReveal && (
           <div
             className={`animate-pop-in mx-auto flex w-full max-w-lg flex-1 flex-col items-center justify-center rounded-3xl p-8 text-center shadow-lg ${
               reveal.isCorrect
