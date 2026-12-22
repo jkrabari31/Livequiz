@@ -98,10 +98,19 @@ export interface PlayerReveal {
   totalAnswered?: number;
 }
 
+export interface PollSummary {
+  questionId: string;
+  prompt: string;
+  options: string[];
+  counts: number[];
+  totalVotes: number;
+}
+
 export interface HostState {
   code: string;
   sessionId: string;
   quizTitle: string;
+  isPollOnly?: boolean;
   phase: RoomPhase;
   questionIndex: number;
   totalQuestions: number;
@@ -117,11 +126,13 @@ export interface HostState {
   reveal: RevealData | null;
   leaderboard: LeaderboardEntry[];
   finalStandings: LeaderboardEntry[];
+  pollSummaries?: PollSummary[];
 }
 
 export interface PlayerState {
   code: string;
   quizTitle: string;
+  isPollOnly?: boolean;
   phase: RoomPhase;
   playerId: string;
   name: string;
@@ -190,8 +201,22 @@ export type ServerToClientMessage =
   | { type: "HOST_REVEAL"; reveal: RevealData; leaderboard: LeaderboardEntry[] }
   | { type: "PLAYER_REVEAL"; reveal: PlayerReveal }
   | { type: "LEADERBOARD"; leaderboard: LeaderboardEntry[]; questionIndex: number; totalQuestions: number }
-  | { type: "QUIZ_ENDED"; finalStandings: LeaderboardEntry[]; sessionId: string }
-  | { type: "PLAYER_ENDED"; rank: number; totalScore: number; correctCount: number; totalQuestions: number; totalPlayers: number }
+  | {
+      type: "QUIZ_ENDED";
+      finalStandings: LeaderboardEntry[];
+      sessionId: string;
+      isPollOnly?: boolean;
+      pollSummaries?: PollSummary[];
+    }
+  | {
+      type: "PLAYER_ENDED";
+      rank: number;
+      totalScore: number;
+      correctCount: number;
+      totalQuestions: number;
+      totalPlayers: number;
+      isPollOnly?: boolean;
+    }
   | { type: "KICKED"; reason: string }
   | { type: "EMOJI_REACTION"; id: string; emoji: ReactionEmoji }
   | { type: "ERROR"; message: string }

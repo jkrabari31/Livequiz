@@ -20,14 +20,16 @@ import {
   BarChart3,
   Volume2,
   VolumeX,
+  Download,
 } from "lucide-react";
 import type {
   ClientToServerMessage,
   HostState,
   LeaderboardEntry,
+  PollSummary,
   ServerToClientMessage,
 } from "@panquiz/shared";
-import { downloadStandingsCsv, getRoomWsUrl } from "../lib/api";
+import { downloadPollResultsCsv, downloadStandingsCsv, getRoomWsUrl } from "../lib/api";
 import { getHostToken, OPTION_STYLES } from "../lib/constants";
 import { quizAudio } from "../lib/audio";
 import { FinalPodium } from "../components/FinalPodium";
@@ -158,6 +160,8 @@ export function HostPage() {
                     phase: "ended",
                     finalStandings: msg.finalStandings,
                     sessionId: msg.sessionId,
+                    isPollOnly: msg.isPollOnly ?? prev.isPollOnly,
+                    pollSummaries: msg.pollSummaries ?? prev.pollSummaries,
                   }
                 : prev
             );
@@ -617,28 +621,34 @@ export function HostPage() {
               <div className="flex items-center gap-2.5">
                 {!isLastQuestion ? (
                   <>
-                    <button
-                      onClick={() => send({ type: "SHOW_LEADERBOARD" })}
-                      className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-800 transition hover:bg-slate-50"
-                    >
-                      <Trophy className="h-4 w-4 text-amber-500" />
-                      Leaderboard
-                    </button>
+                    {!state.isPollOnly && (
+                      <button
+                        onClick={() => send({ type: "SHOW_LEADERBOARD" })}
+                        className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-800 transition hover:bg-slate-50"
+                      >
+                        <Trophy className="h-4 w-4 text-amber-500" />
+                        Leaderboard
+                      </button>
+                    )}
                     <button
                       onClick={() => send({ type: "NEXT_QUESTION" })}
                       className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-indigo-700"
                     >
-                      Next Question
+                      {state.isPollOnly ? "Next Poll" : "Next Question"}
                       <ArrowRight className="h-4 w-4" />
                     </button>
                   </>
                 ) : (
                   <button
                     onClick={() => send({ type: "END_QUIZ" })}
-                    className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-emerald-700"
+                    className={`inline-flex cursor-pointer items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold text-white shadow-sm transition ${
+                      state.isPollOnly
+                        ? "bg-teal-600 hover:bg-teal-700"
+                        : "bg-emerald-600 hover:bg-emerald-700"
+                    }`}
                   >
                     <Trophy className="h-4 w-4" />
-                    Final Results
+                    {state.isPollOnly ? "Poll Summary" : "Final Results"}
                   </button>
                 )}
               </div>
@@ -766,8 +776,19 @@ export function HostPage() {
           </div>
         )}
 
-        {/* ---------- ENDED / ANIMATED PODIUM ---------- */}
-        {state.phase === "ended" && (
+        {/* ---------- ENDED / POLL SUMMARY OR ANIMATED PODIUM ---------- */}
+        {state.phase === "ended" && state.isPollOnly && (
+          <PollResultsSummary
+            quizTitle={state.quizTitle}
+            pollSummaries={state.pollSummaries ?? []}
+            onExportCsv={() =>
+              downloadPollResultsCsv(state.quizTitle, state.code, state.pollSummaries ?? [])
+            }
+            onGoHome={() => navigate("/")}
+          />
+        )}
+
+        {state.phase === "ended" && !state.isPollOnly && (
           <FinalPodium
             quizTitle={state.quizTitle}
             standings={state.finalStandings}
@@ -807,6 +828,128 @@ export function HostPage() {
               {r.emoji}
             </span>
           ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PollResultsSummary({
+  quizTitle,
+  pollSummaries,
+  onExportCsv,
+  onGoHome,
+}: {
+  quizTitle: string;
+  pollSummaries: PollSummary[];
+  onExportCsv: () => void;
+  onGoHome: () => void;
+}) {
+  return (
+    <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <div className="text-xs font-bold uppercase tracking-widest text-teal-600">
+            Poll Summary • Anonymous Votes
+          </div>
+          <h2 className="text-3xl font-extrabold text-slate-900">{quizTitle}</h2>
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          <button
+            onClick={onExportCsv}
+            className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-800 hover:bg-slate-50"
+          >
+            <Download className="h-4 w-4" />
+            Export Votes CSV
+          </button>
+          <button
+            onClick={onGoHome}
+            className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-indigo-700"
+          >
+            <Home className="h-4 w-4" />
+            Home
+          </button>
+        </div>
+      </div>
+
+      {pollSummaries.length === 0 ? (
+        <div className="rounded-3xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500 shadow-sm">
+          No poll votes were recorded.
+        </div>
+      ) : (
+        <div className="space-y-5">
+          {pollSummaries.map((poll, pIdx) => {
+            const maxVotes = Math.max(0, ...poll.counts);
+            return (
+              <div
+                key={poll.questionId}
+                className="animate-pop-in rounded-3xl border border-slate-200 bg-white p-6 shadow-sm"
+              >
+                <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold uppercase tracking-wider text-teal-600">
+                      Poll {pIdx + 1}
+                    </div>
+                    <h3 className="mt-0.5 text-xl font-extrabold text-slate-900">{poll.prompt}</h3>
+                  </div>
+                  <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold text-slate-700">
+                    {poll.totalVotes} {poll.totalVotes === 1 ? "vote" : "votes"}
+                  </span>
+                </div>
+
+                <div className="space-y-2.5">
+                  {poll.options.map((opt, idx) => {
+                    const style = OPTION_STYLES[idx] ?? OPTION_STYLES[0];
+                    const count = poll.counts[idx] ?? 0;
+                    const pct = poll.totalVotes > 0 ? Math.round((count / poll.totalVotes) * 100) : 0;
+                    const isWinner = maxVotes > 0 && count === maxVotes;
+                    return (
+                      <div
+                        key={idx}
+                        className={`rounded-2xl border p-3.5 ${
+                          isWinner
+                            ? "border-teal-400 bg-teal-50 ring-2 ring-teal-200"
+                            : "border-slate-200 bg-slate-50"
+                        }`}
+                      >
+                        <div className="mb-1.5 flex items-center justify-between gap-3">
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <span
+                              className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-black ${style.bg}`}
+                            >
+                              {style.label}
+                            </span>
+                            <span className="truncate text-sm font-bold text-slate-900 sm:text-base">
+                              {opt}
+                            </span>
+                            {isWinner && (
+                              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-teal-600 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
+                                <Trophy className="h-3 w-3" />
+                                Winner
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex shrink-0 items-baseline gap-2">
+                            <span className="text-lg font-black text-slate-900">{count}</span>
+                            <span className="text-xs font-semibold text-slate-500">{pct}%</span>
+                          </div>
+                        </div>
+                        <div className="h-3 w-full overflow-hidden rounded-full bg-slate-200">
+                          <div
+                            className={`h-full rounded-full transition-all duration-500 ${
+                              isWinner ? "bg-teal-500" : style.bar
+                            }`}
+                            style={{ width: `${Math.max(count > 0 ? 4 : 0, pct)}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
         </div>
       )}
     </div>

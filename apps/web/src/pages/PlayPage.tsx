@@ -46,6 +46,7 @@ export function PlayPage() {
     correctCount: number;
     totalQuestions: number;
     totalPlayers: number;
+    isPollOnly?: boolean;
   } | null>(null);
   const [connStatus, setConnStatus] = useState<"idle" | "connecting" | "connected" | "reconnecting">("idle");
   const [kickedMsg, setKickedMsg] = useState("");
@@ -108,6 +109,7 @@ export function PlayPage() {
                 correctCount: msg.state.correctCount,
                 totalQuestions: msg.state.totalQuestions,
                 totalPlayers: msg.state.totalPlayers,
+                isPollOnly: msg.state.isPollOnly,
               });
             }
             break;
@@ -171,6 +173,7 @@ export function PlayPage() {
               correctCount: msg.correctCount,
               totalQuestions: msg.totalQuestions,
               totalPlayers: msg.totalPlayers,
+              isPollOnly: msg.isPollOnly,
             });
             setState((prev) => (prev ? { ...prev, phase: "ended", score: msg.totalScore, rank: msg.rank } : prev));
             break;
@@ -615,7 +618,28 @@ export function PlayPage() {
           </div>
         )}
 
-        {state.phase === "ended" && endedSummary && (
+        {state.phase === "ended" && endedSummary && endedSummary.isPollOnly && (
+          <div className="animate-pop-in mx-auto flex w-full max-w-md flex-1 flex-col items-center justify-center text-center">
+            <div className="mb-4 flex h-20 w-20 items-center justify-center rounded-3xl bg-teal-100 text-teal-600">
+              <CheckCircle2 className="h-10 w-10" />
+            </div>
+            <div className="text-xs font-bold uppercase tracking-widest text-teal-600">
+              Poll Complete
+            </div>
+            <h1 className="mt-1 text-3xl font-black text-slate-900">Thanks for Participating!</h1>
+            <p className="mt-2 max-w-xs text-sm text-slate-500">
+              All votes are anonymous. Check the presenter&apos;s screen for the final poll results.
+            </p>
+            <button
+              onClick={() => navigate("/")}
+              className="mt-8 w-full cursor-pointer rounded-2xl bg-indigo-600 py-3.5 text-sm font-bold text-white shadow-sm hover:bg-indigo-700"
+            >
+              Back Home
+            </button>
+          </div>
+        )}
+
+        {state.phase === "ended" && endedSummary && !endedSummary.isPollOnly && (
           <div className="animate-pop-in mx-auto flex w-full max-w-md flex-1 flex-col items-center justify-center text-center">
             <div className="mb-4 flex h-20 w-20 items-center justify-center rounded-3xl bg-amber-100 text-amber-600">
               <Trophy className="h-10 w-10" />

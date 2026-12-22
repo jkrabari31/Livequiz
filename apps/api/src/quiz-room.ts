@@ -11,6 +11,7 @@ import {
   type PlayerReveal,
   type PlayerState,
   type PlayerSummary,
+  type PollSummary,
   type Quiz,
   type QuizQuestion,
   type ReactionEmoji,
@@ -55,6 +56,7 @@ interface PersistedRoomState {
   currentAnswers: Record<string, AnswerRecord>;
   reveal: RevealData | null;
   finalStandings: LeaderboardEntry[];
+  pollSummaries?: PollSummary[];
   resultsSaved: boolean;
 }
 
@@ -129,6 +131,7 @@ export class QuizRoom extends DurableObject<Env> {
         currentAnswers: {},
         reveal: null,
         finalStandings: [],
+        pollSummaries: [],
         resultsSaved: false,
       };
       await this.ctx.storage.deleteAlarm();
@@ -576,6 +579,24 @@ export class QuizRoom extends DurableObject<Env> {
     room.phase = "reveal";
     room.reveal = reveal;
 
+    if (isPoll) {
+      const summaries = room.pollSummaries ?? [];
+      const existingIdx = summaries.findIndex((s) => s.questionId === q.id);
+      const summary: PollSummary = {
+        questionId: q.id,
+        prompt: q.prompt,
+        options: q.options,
+        counts,
+        totalVotes: totalAnswered,
+      };
+      if (existingIdx >= 0) {
+        summaries[existingIdx] = summary;
+      } else {
+        summaries.push(summary);
+      }
+      room.pollSummaries = summaries;
+    }
+
     // Cache each player's personal reveal so reconnects show the right feedback
     for (const player of Object.values(room.players)) {
       const ans = room.currentAnswers[player.id];
@@ -662,6 +683,10 @@ export class QuizRoom extends DurableObject<Env> {
       rankMap.set(entry.playerId, entry.rank);
     }
 
+    const isPollOnly =
+      room.questions.length > 0 && room.questions.every((q) => q.type === "poll");
+    const pollSummaries = room.pollSummaries ?? [];
+
     for (const ws of this.ctx.getWebSockets()) {
       const a = ws.deserializeAttachment() as SocketAttachment | null;
       if (a?.role === "host") {
@@ -669,6 +694,8 @@ export class QuizRoom extends DurableObject<Env> {
           type: "QUIZ_ENDED",
           finalStandings: standings,
           sessionId: room.sessionId,
+          isPollOnly,
+          pollSummaries,
         });
       } else if (a?.role === "player" && a.playerId) {
         const player = room.players[a.playerId];
@@ -680,6 +707,7 @@ export class QuizRoom extends DurableObject<Env> {
             correctCount: player.correctCount,
             totalQuestions: room.questions.length,
             totalPlayers: standings.length,
+            isPollOnly,
           });
         }
       }
@@ -779,10 +807,14 @@ export class QuizRoom extends DurableObject<Env> {
         ? this.computeCurrentCounts(room, q.options.length)
         : null;
 
+    const isPollOnly =
+      room.questions.length > 0 && room.questions.every((q) => q.type === "poll");
+
     return {
       code: room.code,
       sessionId: room.sessionId,
       quizTitle: room.quizTitle,
+      isPollOnly,
       phase: room.phase,
       questionIndex: room.questionIndex,
       totalQuestions: room.questions.length,
@@ -798,6 +830,7 @@ export class QuizRoom extends DurableObject<Env> {
       reveal: room.reveal,
       leaderboard: this.computeLeaderboard(room).slice(0, 10),
       finalStandings: room.finalStandings,
+      pollSummaries: room.pollSummaries ?? [],
     };
   }
 
@@ -807,9 +840,13 @@ export class QuizRoom extends DurableObject<Env> {
     const rank = leaderboard.find((e) => e.playerId === player.id)?.rank ?? leaderboard.length;
     const locked = room.currentAnswers[player.id]?.optionIndex ?? null;
 
+    const isPollOnly =
+      room.questions.length > 0 && room.questions.every((q) => q.type === "poll");
+
     return {
       code: room.code,
       quizTitle: room.quizTitle,
+      isPollOnly,
       phase: room.phase,
       playerId: player.id,
       name: player.name,
