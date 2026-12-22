@@ -168,6 +168,12 @@ class QuizAudioEngine {
     this.playTone(783.99, 0.45, "triangle", 0.11, 0.14);
   }
 
+  /** Soft marimba-style pop when live poll votes arrive (presenter side only). */
+  public playVotePop(): void {
+    const pitch = 580 + Math.random() * 160;
+    this.playTone(pitch, 0.09, "sine", 0.065, 0);
+  }
+
   /** Subtle suspense drumroll using filtered white noise pulses. */
   public playDrumroll(durationMs = 1700): void {
     const ctx = this.ensureContext();

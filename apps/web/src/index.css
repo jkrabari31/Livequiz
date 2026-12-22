@@ -112,3 +112,22 @@
   animation: emoji-float 2.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+@keyframes vote-pop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 6px) scale(0.7);
+  }
+  20% {
+    opacity: 1;
+    transform: translate(-50%, -10px) scale(1.12);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -44px) scale(0.9);
+  }
+}
+
+.animate-vote-pop {
+  animation: vote-pop 1s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+

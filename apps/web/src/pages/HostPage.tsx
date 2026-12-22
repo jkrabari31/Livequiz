@@ -33,6 +33,7 @@ import { downloadPollResultsCsv, downloadStandingsCsv, getRoomWsUrl } from "../l
 import { getHostToken, OPTION_STYLES } from "../lib/constants";
 import { quizAudio } from "../lib/audio";
 import { FinalPodium } from "../components/FinalPodium";
+import { LivePollChart } from "../components/LivePollChart";
 import { useCountdown } from "../hooks/useCountdown";
 
 export function HostPage() {
@@ -420,7 +421,15 @@ export function HostPage() {
                     {totalPlayers} {totalPlayers === 1 ? "Player" : "Players"} Joined
                   </h2>
                   <p className="text-sm text-slate-500">
-                    {state.totalQuestions} {state.totalQuestions === 1 ? "question" : "questions"} ready
+                    {state.totalQuestions}{" "}
+                    {state.isPollOnly
+                      ? state.totalQuestions === 1
+                        ? "poll"
+                        : "polls"
+                      : state.totalQuestions === 1
+                        ? "question"
+                        : "questions"}{" "}
+                    ready
                   </p>
                 </div>
 
@@ -430,10 +439,14 @@ export function HostPage() {
                     send({ type: "START_QUIZ" });
                   }}
                   disabled={state.totalQuestions === 0}
-                  className="inline-flex cursor-pointer items-center gap-2 rounded-2xl bg-emerald-600 px-7 py-3.5 text-base font-bold text-white shadow-sm transition hover:bg-emerald-700 active:scale-[0.98] disabled:opacity-50"
+                  className={`inline-flex cursor-pointer items-center gap-2 rounded-2xl px-7 py-3.5 text-base font-bold text-white shadow-sm transition active:scale-[0.98] disabled:opacity-50 ${
+                    state.isPollOnly
+                      ? "bg-teal-600 hover:bg-teal-700"
+                      : "bg-emerald-600 hover:bg-emerald-700"
+                  }`}
                 >
                   <Play className="h-5 w-5 fill-current" />
-                  Start Quiz
+                  {state.isPollOnly ? "Start Poll" : "Start Quiz"}
                 </button>
               </div>
 
@@ -554,7 +567,15 @@ export function HostPage() {
               </h2>
             </div>
 
-            {/* Options Grid */}
+            {/* Options Grid (animated live columns for Polls when Live Bars ON) */}
+            {state.currentQuestion.type === "poll" && state.liveCounts ? (
+              <LivePollChart
+                options={state.currentQuestion.options}
+                counts={state.liveCounts}
+                totalVotes={state.answeredCount}
+                enableSound={!soundMuted}
+              />
+            ) : (
             <div className="grid gap-4 sm:grid-cols-2">
               {state.currentQuestion.options.map((opt, idx) => {
                 const style = OPTION_STYLES[idx] ?? OPTION_STYLES[0];
@@ -593,6 +614,7 @@ export function HostPage() {
                 );
               })}
             </div>
+            )}
           </div>
         )}
 
@@ -690,6 +712,15 @@ export function HostPage() {
               )}
             </div>
 
+            {isPoll ? (
+              <LivePollChart
+                options={state.currentQuestion.options}
+                counts={state.reveal.counts}
+                totalVotes={state.reveal.totalAnswered}
+                isFinal
+                enableSound={false}
+              />
+            ) : (
             <div className="space-y-3 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
               {state.currentQuestion.options.map((opt, idx) => {
                 const style = OPTION_STYLES[idx] ?? OPTION_STYLES[0];
@@ -743,6 +774,7 @@ export function HostPage() {
                 );
               })}
             </div>
+            )}
           </div>
           );
         })()}
@@ -804,14 +836,20 @@ export function HostPage() {
         <div className="border-t border-slate-200 bg-white px-4 py-2.5 text-right sm:px-6">
           <button
             onClick={() => {
-              if (window.confirm("End this quiz early and show final results?")) {
+              if (
+                window.confirm(
+                  state.isPollOnly
+                    ? "End this poll early and show the summary?"
+                    : "End this quiz early and show final results?"
+                )
+              ) {
                 send({ type: "END_QUIZ" });
               }
             }}
             className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-slate-500 transition hover:text-rose-600"
           >
             <StopCircle className="h-3.5 w-3.5" />
-            End Quiz
+            {state.isPollOnly ? "End Poll" : "End Quiz"}
           </button>
         </div>
       )}
