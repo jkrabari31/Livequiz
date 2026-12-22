@@ -13,12 +13,14 @@ import {
   WifiOff,
 } from "lucide-react";
 import {
+  REACTION_EMOJIS,
   isValidPlayerName,
   normalizeRoomCode,
   sanitizePlayerName,
   type ClientToServerMessage,
   type PlayerReveal,
   type PlayerState,
+  type ReactionEmoji,
   type ServerToClientMessage,
 } from "@panquiz/shared";
 import { getRoomWsUrl } from "../lib/api";
@@ -352,6 +354,22 @@ export function PlayPage() {
 
   const reveal = state.lastReveal;
   const isLocked = state.phase === "question" && state.lockedOption !== null;
+  const showReactionsBar =
+    state.phase === "lobby" ||
+    state.phase === "reveal" ||
+    state.phase === "leaderboard" ||
+    state.phase === "ended";
+
+  const handleSendReaction = (emoji: ReactionEmoji) => {
+    if (typeof navigator !== "undefined" && "vibrate" in navigator) {
+      try {
+        navigator.vibrate(15);
+      } catch {
+        // ignore
+      }
+    }
+    send({ type: "SEND_REACTION", emoji });
+  };
 
   return (
     <div className="flex min-h-dvh flex-col bg-slate-50">
@@ -439,6 +457,11 @@ export function PlayPage() {
             ) : (
               <>
                 <div className="rounded-2xl border border-slate-200 bg-white p-5 text-center shadow-sm">
+                  {state.currentQuestion.type === "poll" && (
+                    <div className="mb-2 inline-flex rounded-full bg-teal-50 px-3 py-0.5 text-[11px] font-bold uppercase tracking-wider text-teal-700">
+                      Live Poll • No right answer
+                    </div>
+                  )}
                   <h2 className="text-lg font-bold leading-snug text-slate-900 sm:text-xl">
                     {state.currentQuestion.prompt}
                   </h2>
@@ -469,7 +492,50 @@ export function PlayPage() {
           </div>
         )}
 
-        {state.phase === "reveal" && reveal && (
+        {state.phase === "reveal" && reveal && reveal.questionType === "poll" && (
+          <div className="animate-pop-in mx-auto flex w-full max-w-lg flex-1 flex-col items-center justify-center rounded-3xl bg-teal-600 p-7 text-center text-white shadow-lg">
+            <CheckCircle2 className="mb-3 h-16 w-16" />
+            <h1 className="text-3xl font-black tracking-tight">
+              {reveal.selectedOption === null ? "Voting Closed" : "Vote Recorded!"}
+            </h1>
+            {reveal.selectedOption !== null && (
+              <p className="mt-2 text-sm font-semibold text-teal-50">
+                You voted for Option {OPTION_STYLES[reveal.selectedOption]?.label}
+              </p>
+            )}
+            {reveal.counts && state.currentQuestion && (
+              <div className="mt-6 w-full space-y-2.5 text-left">
+                {state.currentQuestion.options.map((opt, idx) => {
+                  const count = reveal.counts?.[idx] ?? 0;
+                  const total = reveal.totalAnswered ?? 0;
+                  const pct = total > 0 ? Math.round((count / total) * 100) : 0;
+                  const picked = reveal.selectedOption === idx;
+                  return (
+                    <div
+                      key={idx}
+                      className={`rounded-xl p-2.5 ${picked ? "bg-white/25 ring-2 ring-white/60" : "bg-black/15"}`}
+                    >
+                      <div className="mb-1 flex items-center justify-between gap-2 text-xs font-bold">
+                        <span className="truncate">
+                          {OPTION_STYLES[idx]?.label}: {opt}
+                        </span>
+                        <span className="shrink-0">{pct}%</span>
+                      </div>
+                      <div className="h-2 w-full overflow-hidden rounded-full bg-black/20">
+                        <div
+                          className="h-full rounded-full bg-white transition-all duration-500"
+                          style={{ width: `${Math.max(count > 0 ? 4 : 0, pct)}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {state.phase === "reveal" && reveal && reveal.questionType !== "poll" && (
           <div
             className={`animate-pop-in mx-auto flex w-full max-w-lg flex-1 flex-col items-center justify-center rounded-3xl p-8 text-center shadow-lg ${
               reveal.isCorrect
@@ -564,6 +630,24 @@ export function PlayPage() {
           </div>
         )}
       </main>
+
+      {showReactionsBar && (
+        <div className="sticky bottom-0 border-t border-slate-200 bg-white/95 px-3 py-2.5 backdrop-blur-sm">
+          <div className="mx-auto flex max-w-sm items-center justify-between gap-1.5">
+            {REACTION_EMOJIS.map((emoji) => (
+              <button
+                key={emoji}
+                type="button"
+                onClick={() => handleSendReaction(emoji)}
+                className="flex h-11 flex-1 cursor-pointer items-center justify-center rounded-2xl bg-slate-100 text-2xl transition hover:bg-slate-200 active:scale-90"
+                aria-label={`Send ${emoji} reaction`}
+              >
+                {emoji}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

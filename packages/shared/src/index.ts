@@ -1,4 +1,7 @@
-export type QuestionType = "mcq";
+export type QuestionType = "mcq" | "poll";
+
+export const REACTION_EMOJIS = ["🔥", "👏", "😂", "😮", "❤️", "🎉"] as const;
+export type ReactionEmoji = (typeof REACTION_EMOJIS)[number];
 
 export interface QuizQuestion {
   id: string;
@@ -70,6 +73,8 @@ export interface LeaderboardEntry {
 
 export interface RevealData {
   questionId: string;
+  questionType: QuestionType;
+  /** -1 for poll questions (no right answer). */
   correctOption: number;
   counts: number[];
   totalAnswered: number;
@@ -79,7 +84,9 @@ export interface RevealData {
 
 export interface PlayerReveal {
   questionId: string;
+  questionType: QuestionType;
   selectedOption: number | null;
+  /** -1 for poll questions (no right answer). */
   correctOption: number;
   isCorrect: boolean;
   pointsEarned: number;
@@ -87,6 +94,8 @@ export interface PlayerReveal {
   rank: number;
   totalPlayers: number;
   streak: number;
+  counts?: number[];
+  totalAnswered?: number;
 }
 
 export interface HostState {
@@ -145,6 +154,7 @@ export type ClientToServerMessage =
   | { type: "SET_LIVE_BARS"; enabled: boolean }
   | { type: "KICK_PLAYER"; playerId: string }
   | { type: "SUBMIT_ANSWER"; questionId: string; optionIndex: number }
+  | { type: "SEND_REACTION"; emoji: ReactionEmoji }
   | { type: "PING"; clientTime: number };
 
 export type ServerToClientMessage =
@@ -183,6 +193,7 @@ export type ServerToClientMessage =
   | { type: "QUIZ_ENDED"; finalStandings: LeaderboardEntry[]; sessionId: string }
   | { type: "PLAYER_ENDED"; rank: number; totalScore: number; correctCount: number; totalQuestions: number; totalPlayers: number }
   | { type: "KICKED"; reason: string }
+  | { type: "EMOJI_REACTION"; id: string; emoji: ReactionEmoji }
   | { type: "ERROR"; message: string }
   | { type: "PONG"; clientTime: number; serverTime: number };
 
@@ -259,9 +270,10 @@ export function validateQuizInput(input: CreateQuizInput): string | null {
       }
     }
     if (
-      typeof q.correctAnswer !== "number" ||
-      q.correctAnswer < 0 ||
-      q.correctAnswer >= q.options.length
+      q.type !== "poll" &&
+      (typeof q.correctAnswer !== "number" ||
+        q.correctAnswer < 0 ||
+        q.correctAnswer >= q.options.length)
     ) {
       return `Question ${i + 1} must have a valid correct option.`;
     }

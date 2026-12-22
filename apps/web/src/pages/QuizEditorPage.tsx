@@ -12,6 +12,7 @@ import {
   Award,
   Upload,
   Download,
+  BarChart2,
 } from "lucide-react";
 import { validateQuizInput, type QuizQuestion } from "@panquiz/shared";
 import { api } from "../lib/api";
@@ -377,24 +378,68 @@ export function QuizEditorPage() {
               key={q.id}
               className="animate-pop-in space-y-4 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm"
             >
-              <div className="flex items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5">
-                  <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-600 text-xs font-bold text-white">
+                  <span
+                    className={`flex h-7 w-7 items-center justify-center rounded-lg text-xs font-bold text-white ${
+                      q.type === "poll" ? "bg-teal-600" : "bg-indigo-600"
+                    }`}
+                  >
                     {qIdx + 1}
                   </span>
-                  <span className="text-sm font-bold text-slate-900">Question {qIdx + 1}</span>
+                  <span className="text-sm font-bold text-slate-900">
+                    {q.type === "poll" ? `Poll ${qIdx + 1}` : `Question ${qIdx + 1}`}
+                  </span>
                 </div>
 
-                {questions.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={() => setQuestions((prev) => prev.filter((_, i) => i !== qIdx))}
-                    className="cursor-pointer rounded-xl p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
-                    title="Delete question"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                )}
+                <div className="flex items-center gap-2">
+                  <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-0.5 text-xs font-semibold">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateQuestion(qIdx, {
+                          type: "mcq",
+                          correctAnswer: q.correctAnswer >= 0 ? q.correctAnswer : 0,
+                        })
+                      }
+                      className={`cursor-pointer rounded-lg px-2.5 py-1 transition ${
+                        q.type !== "poll"
+                          ? "bg-white text-indigo-700 shadow-xs"
+                          : "text-slate-500 hover:text-slate-800"
+                      }`}
+                    >
+                      Quiz
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateQuestion(qIdx, {
+                          type: "poll",
+                          correctAnswer: -1,
+                        })
+                      }
+                      className={`inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 transition ${
+                        q.type === "poll"
+                          ? "bg-white text-teal-700 shadow-xs"
+                          : "text-slate-500 hover:text-slate-800"
+                      }`}
+                    >
+                      <BarChart2 className="h-3.5 w-3.5" />
+                      Poll
+                    </button>
+                  </div>
+
+                  {questions.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setQuestions((prev) => prev.filter((_, i) => i !== qIdx))}
+                      className="cursor-pointer rounded-xl p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
+                      title="Delete question"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
               </div>
 
               <textarea
@@ -407,12 +452,15 @@ export function QuizEditorPage() {
 
               <div className="space-y-2.5">
                 <div className="text-xs font-medium text-slate-500">
-                  Select the checkmark next to the correct answer
+                  {q.type === "poll"
+                    ? "Live Poll — No right answer or points"
+                    : "Select the checkmark next to the correct answer"}
                 </div>
                 <div className="grid gap-3 sm:grid-cols-2">
                   {q.options.map((opt, optIdx) => {
                     const style = OPTION_STYLES[optIdx] ?? OPTION_STYLES[0];
-                    const isCorrect = q.correctAnswer === optIdx;
+                    const isPoll = q.type === "poll";
+                    const isCorrect = !isPoll && q.correctAnswer === optIdx;
                     return (
                       <div
                         key={optIdx}
@@ -422,18 +470,20 @@ export function QuizEditorPage() {
                             : "border-slate-200 bg-slate-50"
                         }`}
                       >
-                        <button
-                          type="button"
-                          onClick={() => updateQuestion(qIdx, { correctAnswer: optIdx })}
-                          title="Mark as correct"
-                          className={`flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl transition ${
-                            isCorrect
-                              ? "bg-emerald-600 text-white"
-                              : "bg-white text-slate-400 ring-1 ring-slate-200 hover:text-slate-700"
-                          }`}
-                        >
-                          <CheckCircle2 className="h-5 w-5" />
-                        </button>
+                        {!isPoll && (
+                          <button
+                            type="button"
+                            onClick={() => updateQuestion(qIdx, { correctAnswer: optIdx })}
+                            title="Mark as correct"
+                            className={`flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl transition ${
+                              isCorrect
+                                ? "bg-emerald-600 text-white"
+                                : "bg-white text-slate-400 ring-1 ring-slate-200 hover:text-slate-700"
+                            }`}
+                          >
+                            <CheckCircle2 className="h-5 w-5" />
+                          </button>
+                        )}
                         <span className={`rounded-md px-1.5 py-0.5 text-xs font-bold ${style.badge}`}>
                           {style.label}
                         </span>

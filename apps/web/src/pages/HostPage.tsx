@@ -43,6 +43,7 @@ export function HostPage() {
   const [copied, setCopied] = useState(false);
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
   const [soundMuted, setSoundMuted] = useState(false);
+  const [reactions, setReactions] = useState<{ id: string; emoji: string; rightPct: number }[]>([]);
   const lastTickRef = useRef<number | null>(null);
   const prevPhaseRef = useRef<string | null>(null);
 
@@ -161,6 +162,15 @@ export function HostPage() {
                 : prev
             );
             break;
+          case "EMOJI_REACTION": {
+            const rightPct = 4 + Math.random() * 20;
+            const entry = { id: msg.id, emoji: msg.emoji, rightPct };
+            setReactions((prev) => [...prev.slice(-23), entry]);
+            window.setTimeout(() => {
+              setReactions((prev) => prev.filter((r) => r.id !== msg.id));
+            }, 2300);
+            break;
+          }
           case "ERROR":
             setError(msg.message);
             break;
@@ -206,20 +216,28 @@ export function HostPage() {
     };
   }, []);
 
-  // Lobby background music & reveal chime
+  // Lobby music, question suspense music (presenter only), & reveal chime
   useEffect(() => {
-    if (!state) return;
-    if (state.phase === "lobby" && !soundMuted) {
+    const phase = state?.phase;
+    if (!phase) return;
+
+    if (phase === "lobby" && !soundMuted) {
       quizAudio.startLobbyMusic();
     } else {
       quizAudio.stopLobbyMusic();
     }
 
-    if (prevPhaseRef.current === "question" && state.phase === "reveal" && !soundMuted) {
+    if (phase === "question" && !soundMuted) {
+      quizAudio.startQuestionSuspense();
+    } else {
+      quizAudio.stopQuestionSuspense();
+    }
+
+    if (prevPhaseRef.current === "question" && phase === "reveal" && !soundMuted) {
       quizAudio.playRevealChime();
     }
-    prevPhaseRef.current = state.phase;
-  }, [state?.phase, soundMuted, state]);
+    prevPhaseRef.current = phase;
+  }, [state?.phase, soundMuted]);
 
   // Countdown tick during last 5 seconds of each question
   useEffect(() => {
@@ -243,6 +261,8 @@ export function HostPage() {
       quizAudio.unlock();
       if (state?.phase === "lobby") {
         quizAudio.startLobbyMusic();
+      } else if (state?.phase === "question") {
+        quizAudio.startQuestionSuspense();
       }
     }
   };
@@ -475,10 +495,12 @@ export function HostPage() {
                   </div>
                   <div>
                     <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                      {state.currentQuestion.type === "poll" ? "Live Poll • " : ""}
                       Question {state.questionIndex + 1} of {state.totalQuestions}
                     </div>
                     <div className="text-lg font-bold text-slate-900">
-                      {state.answeredCount} / {Math.max(state.connectedCount, state.answeredCount)} answered{" "}
+                      {state.answeredCount} / {Math.max(state.connectedCount, state.answeredCount)}{" "}
+                      {state.currentQuestion.type === "poll" ? "voted" : "answered"}{" "}
                       <span className="text-sm font-semibold text-emerald-600">({answerPct}%)</span>
                     </div>
                   </div>
@@ -571,12 +593,21 @@ export function HostPage() {
         )}
 
         {/* ---------- REVEAL ---------- */}
-        {state.phase === "reveal" && state.currentQuestion && state.reveal && (
+        {state.phase === "reveal" && state.currentQuestion && state.reveal && (() => {
+          const isPoll = state.reveal.questionType === "poll";
+          const maxVotes = Math.max(0, ...state.reveal.counts);
+          const topIdx = maxVotes > 0 ? state.reveal.counts.indexOf(maxVotes) : -1;
+          return (
           <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
-                <div className="text-xs font-bold uppercase tracking-wider text-emerald-600">
-                  Results • Question {state.questionIndex + 1} of {state.totalQuestions}
+                <div
+                  className={`text-xs font-bold uppercase tracking-wider ${
+                    isPoll ? "text-teal-600" : "text-emerald-600"
+                  }`}
+                >
+                  {isPoll ? "Poll Results" : "Results"} • Question {state.questionIndex + 1} of{" "}
+                  {state.totalQuestions}
                 </div>
                 <h2 className="mt-1 text-2xl font-extrabold text-slate-900 sm:text-3xl">
                   {state.currentQuestion.prompt}
@@ -613,25 +644,40 @@ export function HostPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            <div className={`grid grid-cols-2 gap-3 ${isPoll ? "sm:grid-cols-2" : "sm:grid-cols-3"}`}>
               <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                <div className="text-xs font-medium text-slate-500">Responses</div>
+                <div className="text-xs font-medium text-slate-500">
+                  {isPoll ? "Total Votes" : "Responses"}
+                </div>
                 <div className="mt-1 text-2xl font-black text-slate-900">
                   {state.reveal.totalAnswered}{" "}
                   <span className="text-sm font-semibold text-slate-400">/ {state.reveal.totalPlayers}</span>
                 </div>
               </div>
-              <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 shadow-sm">
-                <div className="text-xs font-medium text-emerald-700">Correct Rate</div>
-                <div className="mt-1 text-2xl font-black text-emerald-700">{state.reveal.correctPct}%</div>
-              </div>
-              <div className="col-span-2 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:col-span-1">
-                <div className="text-xs font-medium text-slate-500">Correct Answer</div>
-                <div className="mt-1 truncate text-lg font-extrabold text-slate-900">
-                  {OPTION_STYLES[state.reveal.correctOption]?.label}:{" "}
-                  {state.currentQuestion.options[state.reveal.correctOption]}
+              {isPoll ? (
+                <div className="rounded-2xl border border-teal-200 bg-teal-50 p-4 shadow-sm">
+                  <div className="text-xs font-medium text-teal-700">Most Popular</div>
+                  <div className="mt-1 truncate text-lg font-extrabold text-teal-900">
+                    {topIdx >= 0
+                      ? `${OPTION_STYLES[topIdx]?.label}: ${state.currentQuestion.options[topIdx]}`
+                      : "No votes yet"}
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <>
+                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 shadow-sm">
+                    <div className="text-xs font-medium text-emerald-700">Correct Rate</div>
+                    <div className="mt-1 text-2xl font-black text-emerald-700">{state.reveal.correctPct}%</div>
+                  </div>
+                  <div className="col-span-2 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:col-span-1">
+                    <div className="text-xs font-medium text-slate-500">Correct Answer</div>
+                    <div className="mt-1 truncate text-lg font-extrabold text-slate-900">
+                      {OPTION_STYLES[state.reveal.correctOption]?.label}:{" "}
+                      {state.currentQuestion.options[state.reveal.correctOption]}
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
 
             <div className="space-y-3 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
@@ -642,14 +688,17 @@ export function HostPage() {
                   state.reveal && state.reveal.totalAnswered > 0
                     ? Math.round((count / state.reveal.totalAnswered) * 100)
                     : 0;
-                const isCorrect = idx === state.reveal?.correctOption;
+                const isCorrect = !isPoll && idx === state.reveal?.correctOption;
+                const isTopVote = isPoll && maxVotes > 0 && count === maxVotes;
                 return (
                   <div
                     key={idx}
                     className={`rounded-2xl border p-4 transition ${
                       isCorrect
                         ? "border-emerald-400 bg-emerald-50 ring-2 ring-emerald-200"
-                        : "border-slate-200 bg-slate-50"
+                        : isTopVote
+                          ? "border-teal-400 bg-teal-50 ring-2 ring-teal-200"
+                          : "border-slate-200 bg-slate-50"
                     }`}
                   >
                     <div className="mb-2 flex items-center justify-between gap-3">
@@ -661,6 +710,11 @@ export function HostPage() {
                         </span>
                         <span className="text-base font-bold text-slate-900 sm:text-lg">{opt}</span>
                         {isCorrect && <CheckCircle2 className="h-5 w-5 text-emerald-600" />}
+                        {isTopVote && (
+                          <span className="rounded-full bg-teal-600 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
+                            Top Choice
+                          </span>
+                        )}
                       </div>
                       <div className="flex items-baseline gap-2">
                         <span className="text-xl font-black text-slate-900">{count}</span>
@@ -670,7 +724,7 @@ export function HostPage() {
                     <div className="h-3.5 w-full overflow-hidden rounded-full bg-slate-200">
                       <div
                         className={`h-full rounded-full transition-all duration-700 ease-out ${
-                          isCorrect ? "bg-emerald-500" : style.bar
+                          isCorrect ? "bg-emerald-500" : isTopVote ? "bg-teal-500" : style.bar
                         }`}
                         style={{ width: `${Math.max(count > 0 ? 4 : 0, pct)}%` }}
                       />
@@ -680,7 +734,8 @@ export function HostPage() {
               })}
             </div>
           </div>
-        )}
+          );
+        })()}
 
         {/* ---------- LEADERBOARD ---------- */}
         {state.phase === "leaderboard" && (
@@ -737,6 +792,21 @@ export function HostPage() {
             <StopCircle className="h-3.5 w-3.5" />
             End Quiz
           </button>
+        </div>
+      )}
+
+      {/* Floating Live Emoji Reactions */}
+      {reactions.length > 0 && (
+        <div className="pointer-events-none fixed inset-0 z-40 overflow-hidden" aria-hidden="true">
+          {reactions.map((r) => (
+            <span
+              key={r.id}
+              className="animate-emoji-float fixed bottom-8 text-4xl drop-shadow-sm sm:text-5xl"
+              style={{ right: `${r.rightPct}%` }}
+            >
+              {r.emoji}
+            </span>
+          ))}
         </div>
       )}
     </div>

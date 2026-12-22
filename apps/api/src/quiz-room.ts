@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import {
+  REACTION_EMOJIS,
   calculateScore,
   isValidPlayerName,
   sanitizePlayerName,
@@ -12,6 +13,7 @@ import {
   type PlayerSummary,
   type Quiz,
   type QuizQuestion,
+  type ReactionEmoji,
   type RevealData,
   type RoomPhase,
   type ServerToClientMessage,
@@ -64,6 +66,7 @@ export class QuizRoom extends DurableObject<Env> {
   private progressTimer: number | null = null;
   private earlyRevealTimer: number | null = null;
   private persistScheduled = false;
+  private lastReactionAt = new Map<string, number>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -349,6 +352,22 @@ export class QuizRoom extends DurableObject<Env> {
 
     // ---- Player actions ----
     if (attachment.role === "player" && attachment.playerId) {
+      if (msg.type === "SEND_REACTION") {
+        // Allow reactions in lobby, reveal, leaderboard, and ended (keep focus during active questions)
+        if (room.phase === "question") return;
+        if (!REACTION_EMOJIS.includes(msg.emoji as ReactionEmoji)) return;
+        const now = Date.now();
+        const prev = this.lastReactionAt.get(attachment.playerId) ?? 0;
+        if (now - prev < 350) return; // gentle anti-spam cooldown
+        this.lastReactionAt.set(attachment.playerId, now);
+        this.sendToHosts({
+          type: "EMOJI_REACTION",
+          id: `${now}-${Math.random().toString(36).slice(2, 6)}`,
+          emoji: msg.emoji,
+        });
+        return;
+      }
+
       if (msg.type === "SUBMIT_ANSWER") {
         if (room.phase !== "question") return;
         const currentQ = room.questions[room.questionIndex];
@@ -494,6 +513,7 @@ export class QuizRoom extends DurableObject<Env> {
     const q = room.questions[room.questionIndex];
     if (!q) return;
 
+    const isPoll = q.type === "poll";
     const startedAt = room.startedAt ?? Date.now();
     const endTime = room.endTime ?? startedAt + q.timeLimitSec * 1000;
     const counts = new Array(q.options.length).fill(0) as number[];
@@ -508,12 +528,16 @@ export class QuizRoom extends DurableObject<Env> {
     for (const [playerId, player] of Object.entries(room.players)) {
       const ans = room.currentAnswers[playerId];
       if (!ans) {
-        player.streak = 0;
+        if (!isPoll) player.streak = 0;
         continue;
       }
       totalAnswered++;
       if (ans.optionIndex >= 0 && ans.optionIndex < counts.length) {
         counts[ans.optionIndex]++;
+      }
+      if (isPoll) {
+        // Polls have no right answer: record participation without affecting score or streak
+        continue;
       }
       const isCorrect = ans.optionIndex === q.correctAnswer;
       const earned = calculateScore(isCorrect, q.points, startedAt, endTime, ans.answeredAt);
@@ -529,8 +553,9 @@ export class QuizRoom extends DurableObject<Env> {
     }
 
     const totalPlayers = Object.keys(room.players).length;
-    const correctCount = counts[q.correctAnswer] ?? 0;
-    const correctPct = totalAnswered > 0 ? Math.round((correctCount / totalAnswered) * 100) : 0;
+    const correctCount = isPoll ? 0 : (counts[q.correctAnswer] ?? 0);
+    const correctPct =
+      !isPoll && totalAnswered > 0 ? Math.round((correctCount / totalAnswered) * 100) : 0;
 
     const leaderboardAll = this.computeLeaderboard(room);
     const rankMap = new Map<string, number>();
@@ -540,7 +565,8 @@ export class QuizRoom extends DurableObject<Env> {
 
     const reveal: RevealData = {
       questionId: q.id,
-      correctOption: q.correctAnswer,
+      questionType: isPoll ? "poll" : "mcq",
+      correctOption: isPoll ? -1 : q.correctAnswer,
       counts,
       totalAnswered,
       totalPlayers,
@@ -553,17 +579,19 @@ export class QuizRoom extends DurableObject<Env> {
     // Cache each player's personal reveal so reconnects show the right feedback
     for (const player of Object.values(room.players)) {
       const ans = room.currentAnswers[player.id];
-      const isCorrect = ans ? ans.optionIndex === q.correctAnswer : false;
+      const isCorrect = !isPoll && ans ? ans.optionIndex === q.correctAnswer : false;
       player.lastReveal = {
         questionId: q.id,
+        questionType: isPoll ? "poll" : "mcq",
         selectedOption: ans ? ans.optionIndex : null,
-        correctOption: q.correctAnswer,
+        correctOption: isPoll ? -1 : q.correctAnswer,
         isCorrect,
-        pointsEarned: player.lastDelta,
+        pointsEarned: isPoll ? 0 : player.lastDelta,
         totalScore: player.score,
         rank: rankMap.get(player.id) ?? totalPlayers,
         totalPlayers,
         streak: player.streak,
+        ...(isPoll ? { counts, totalAnswered } : {}),
       };
     }
 

@@ -7,6 +7,8 @@ class QuizAudioEngine {
   private muted = false;
   private lobbyInterval: number | null = null;
   private lobbyStep = 0;
+  private suspenseInterval: number | null = null;
+  private suspenseStep = 0;
   private activeTimeouts: number[] = [];
 
   private ensureContext(): AudioContext | null {
@@ -36,6 +38,7 @@ class QuizAudioEngine {
     this.muted = muted;
     if (muted) {
       this.stopLobbyMusic();
+      this.stopQuestionSuspense();
       this.clearTimeouts();
     }
   }
@@ -118,6 +121,41 @@ class QuizAudioEngine {
     }
   }
 
+  /** Exciting, gentle suspense loop while a question is live (presenter side only). */
+  public startQuestionSuspense(): void {
+    if (this.muted || this.suspenseInterval !== null) return;
+    // Quiz-show tension groove: warm pulsing bass + soft rising pluck notes
+    const bassLine = [110.0, 110.0, 98.0, 98.0, 87.31, 87.31, 82.41, 82.41]; // A2, G2, F2, E2
+    const arpNotes = [329.63, 440.0, 392.0, 440.0, 349.23, 440.0, 329.63, 493.88];
+
+    const tick = () => {
+      if (this.muted) {
+        this.stopQuestionSuspense();
+        return;
+      }
+      const idx = this.suspenseStep % arpNotes.length;
+      const isDownbeat = idx % 2 === 0;
+
+      // Soft pulsing low bass on main beats for subtle excitement
+      if (isDownbeat) {
+        this.playTone(bassLine[idx], 0.36, "sine", 0.08);
+      }
+      // Subtle rhythmic pluck between beats
+      this.playTone(arpNotes[idx], 0.16, "triangle", isDownbeat ? 0.04 : 0.05);
+      this.suspenseStep += 1;
+    };
+
+    tick();
+    this.suspenseInterval = window.setInterval(tick, 340);
+  }
+
+  public stopQuestionSuspense(): void {
+    if (this.suspenseInterval !== null) {
+      window.clearInterval(this.suspenseInterval);
+      this.suspenseInterval = null;
+    }
+  }
+
   /** Soft countdown tick during the last 5 seconds of a question. */
   public playTick(urgent = false): void {
     this.playTone(urgent ? 980 : 720, 0.08, "triangle", urgent ? 0.1 : 0.065);
@@ -192,6 +230,7 @@ class QuizAudioEngine {
 
   public stopAll(): void {
     this.stopLobbyMusic();
+    this.stopQuestionSuspense();
     this.clearTimeouts();
   }
 }
