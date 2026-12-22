@@ -334,7 +334,8 @@ export default {
         const cleanQuestions = body.questions.map((q, idx) => ({
           ...q,
           id: q.id || `q-${idx + 1}-${crypto.randomUUID().slice(0, 6)}`,
-          type: "mcq" as const,
+          type: (q.type === "poll" ? "poll" : "mcq") as "mcq" | "poll",
+          correctAnswer: q.type === "poll" ? -1 : q.correctAnswer,
           prompt: q.prompt.trim(),
           options: q.options.map((o) => o.trim()),
         }));
