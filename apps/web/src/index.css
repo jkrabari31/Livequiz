@@ -141,3 +141,34 @@
   animation: vote-pop 1s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+@keyframes question-card-in {
+  0% {
+    opacity: 0;
+    transform: translateY(16px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes option-tile-in {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-question-card-in {
+  animation: question-card-in 0.36s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-option-tile-in {
+  opacity: 0;
+  animation: option-tile-in 0.32s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+

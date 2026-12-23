@@ -315,27 +315,35 @@ export function HostPage() {
     state.connectedCount > 0 ? Math.min(100, Math.round((state.answeredCount / state.connectedCount) * 100)) : 0;
 
   return (
-    <div className="flex min-h-screen flex-col bg-slate-50">
+    <div className="bg-app-gradient flex min-h-screen flex-col">
       {/* Top Control Bar */}
-      <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur-sm">
+      <header className="sticky top-0 z-20 border-b border-indigo-200/60 bg-gradient-to-r from-indigo-100/90 via-sky-50/90 to-teal-100/90 shadow-xs backdrop-blur-md">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
           <div className="flex min-w-0 items-center gap-3">
             <button
               onClick={() => navigate("/")}
-              className="cursor-pointer rounded-xl border border-slate-200 bg-white p-2 text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
+              className="cursor-pointer rounded-xl border border-white/80 bg-white/85 p-2 text-slate-600 shadow-xs transition hover:bg-white hover:text-slate-900"
               title="Back to home"
             >
               <Home className="h-4 w-4" />
             </button>
+            <img
+              src="/logo.png"
+              alt="jkquiz.com logo"
+              className="hidden h-9 w-9 shrink-0 rounded-lg bg-white/90 object-contain p-0.5 shadow-xs ring-1 ring-slate-200/80 sm:block"
+            />
             <div className="min-w-0">
               <div className="truncate text-sm font-bold text-slate-900 sm:text-base">{state.quizTitle}</div>
-              <div className="flex items-center gap-2 text-xs text-slate-500">
-                <span className="font-mono font-bold text-indigo-600">Code: {state.code}</span>
+              <div className="flex items-center gap-2 text-xs text-slate-600">
+                <span className="rounded-md bg-white/80 px-1.5 py-0.5 font-mono font-bold text-indigo-700 ring-1 ring-indigo-200/70">
+                  Code: {state.code}
+                </span>
                 {state.questionIndex >= 0 && state.phase !== "ended" && (
                   <>
                     <span>•</span>
-                    <span>
-                      Question {state.questionIndex + 1} of {state.totalQuestions}
+                    <span className="font-semibold">
+                      {state.isPollOnly ? "Poll" : "Question"} {state.questionIndex + 1} of{" "}
+                      {state.totalQuestions}
                     </span>
                   </>
                 )}
@@ -495,80 +503,160 @@ export function HostPage() {
         )}
 
         {/* ---------- ACTIVE QUESTION ---------- */}
-        {state.phase === "question" && state.currentQuestion && (
+        {state.phase === "question" && state.currentQuestion && (() => {
+          const isPollQ = state.currentQuestion.type === "poll";
+          const isCritical = countdown.remainingSec <= 5;
+          const isWarning = countdown.remainingSec > 5 && countdown.remainingSec <= 10;
+          const ringRadius = 31;
+          const ringCirc = 2 * Math.PI * ringRadius;
+          const ringOffset = ringCirc * (1 - Math.max(0, Math.min(1, countdown.progressPct / 100)));
+          const ringColor = isCritical ? "#e11d48" : isWarning ? "#f59e0b" : isPollQ ? "#0d9488" : "#4f46e5";
+
+          return (
           <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col justify-between gap-6">
-            {/* Timer & Response Stats */}
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div className="flex items-center gap-4">
-                  <div
-                    className={`flex h-16 w-16 items-center justify-center rounded-2xl text-3xl font-black shadow-sm ${
-                      countdown.remainingSec <= 5
-                        ? "bg-rose-600 text-white"
-                        : "bg-indigo-600 text-white"
+            {/* Top Presenter HUD: Circular Timer + Live Counter + Controls */}
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-white/80 bg-white/85 px-5 py-4 shadow-lg shadow-indigo-100/50 backdrop-blur-md">
+              <div className="flex items-center gap-4">
+                {/* Circular SVG Countdown Ring */}
+                <div
+                  className={`relative flex h-20 w-20 shrink-0 items-center justify-center ${
+                    isCritical ? "animate-pulse" : ""
+                  }`}
+                >
+                  <svg className="h-20 w-20 -rotate-90" viewBox="0 0 76 76" aria-hidden="true">
+                    <circle
+                      cx="38"
+                      cy="38"
+                      r={ringRadius}
+                      fill="#ffffff"
+                      stroke="#e2e8f0"
+                      strokeWidth="6"
+                    />
+                    <circle
+                      cx="38"
+                      cy="38"
+                      r={ringRadius}
+                      fill="none"
+                      stroke={ringColor}
+                      strokeWidth="6"
+                      strokeLinecap="round"
+                      strokeDasharray={ringCirc}
+                      strokeDashoffset={ringOffset}
+                      className="transition-[stroke-dashoffset,stroke] duration-150 ease-linear"
+                    />
+                  </svg>
+                  <span
+                    className={`absolute text-2xl font-black tabular-nums ${
+                      isCritical ? "text-rose-600" : isWarning ? "text-amber-600" : "text-slate-900"
                     }`}
                   >
                     {countdown.remainingSec}
-                  </div>
-                  <div>
-                    <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                      {state.currentQuestion.type === "poll" ? "Live Poll • " : ""}
-                      Question {state.questionIndex + 1} of {state.totalQuestions}
-                    </div>
-                    <div className="text-lg font-bold text-slate-900">
-                      {state.answeredCount} / {Math.max(state.connectedCount, state.answeredCount)}{" "}
-                      {state.currentQuestion.type === "poll" ? "voted" : "answered"}{" "}
-                      <span className="text-sm font-semibold text-emerald-600">({answerPct}%)</span>
-                    </div>
-                  </div>
+                  </span>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    onClick={() => send({ type: "SET_LIVE_BARS", enabled: !state.showLiveBars })}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
-                  >
-                    {state.showLiveBars ? (
-                      <>
-                        <Eye className="h-4 w-4 text-emerald-600" />
-                        Hide Live Bars
-                      </>
-                    ) : (
-                      <>
-                        <EyeOff className="h-4 w-4 text-slate-500" />
-                        Show Live Bars
-                      </>
-                    )}
-                  </button>
-                  <button
-                    onClick={() => send({ type: "REVEAL_NOW" })}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-amber-400 px-4 py-2 text-xs font-bold text-slate-900 transition hover:bg-amber-500"
-                  >
-                    <BarChart3 className="h-4 w-4" />
-                    Show Results
-                  </button>
+                {/* Live Participation Counter */}
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span className="relative flex h-2.5 w-2.5">
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                      <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500" />
+                    </span>
+                    <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                      {isPollQ ? "Live Votes" : "Live Responses"}
+                    </span>
+                  </div>
+                  <div className="flex items-baseline gap-2">
+                    <span className="text-2xl font-black tabular-nums text-slate-900 sm:text-3xl">
+                      {state.answeredCount}
+                    </span>
+                    <span className="text-sm font-semibold text-slate-400">
+                      / {Math.max(state.connectedCount, state.answeredCount)}{" "}
+                      {isPollQ ? "voted" : "answered"}
+                    </span>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-xs font-extrabold ${
+                        isPollQ ? "bg-teal-50 text-teal-700" : "bg-emerald-50 text-emerald-700"
+                      }`}
+                    >
+                      {answerPct}%
+                    </span>
+                  </div>
+                  <div className="h-2 w-40 overflow-hidden rounded-full bg-slate-200/80 sm:w-52">
+                    <div
+                      className={`h-full rounded-full transition-all duration-300 ease-out ${
+                        isPollQ ? "bg-teal-500" : "bg-emerald-500"
+                      }`}
+                      style={{ width: `${answerPct}%` }}
+                    />
+                  </div>
                 </div>
               </div>
 
-              <div className="h-3 w-full overflow-hidden rounded-full bg-slate-200">
-                <div
-                  className={`h-full rounded-full transition-all duration-100 ease-linear ${
-                    countdown.remainingSec <= 5 ? "bg-rose-500" : "bg-indigo-600"
-                  }`}
-                  style={{ width: `${countdown.progressPct}%` }}
-                />
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  onClick={() => send({ type: "SET_LIVE_BARS", enabled: !state.showLiveBars })}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50"
+                >
+                  {state.showLiveBars ? (
+                    <>
+                      <Eye className="h-4 w-4 text-emerald-600" />
+                      Hide Live Bars
+                    </>
+                  ) : (
+                    <>
+                      <EyeOff className="h-4 w-4 text-slate-500" />
+                      Show Live Bars
+                    </>
+                  )}
+                </button>
+                <button
+                  onClick={() => send({ type: "REVEAL_NOW" })}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-amber-400 px-4 py-2.5 text-xs font-bold text-slate-900 shadow-sm transition hover:bg-amber-500 active:scale-[0.98]"
+                >
+                  <BarChart3 className="h-4 w-4" />
+                  Show Results
+                </button>
               </div>
             </div>
 
-            {/* Question Prompt */}
-            <div className="rounded-3xl border border-slate-200 bg-white p-8 text-center shadow-sm sm:p-12">
-              <h2 className="text-2xl font-extrabold leading-snug text-slate-900 sm:text-4xl">
-                {state.currentQuestion.prompt}
-              </h2>
+            {/* Dramatic Question Card */}
+            <div
+              key={state.currentQuestion.id}
+              className="animate-question-card-in overflow-hidden rounded-3xl border border-white/90 bg-white/95 shadow-xl shadow-indigo-100/70 backdrop-blur-md"
+            >
+              <div
+                className={`h-2 w-full bg-gradient-to-r ${
+                  isPollQ
+                    ? "from-teal-500 via-cyan-500 to-sky-500"
+                    : "from-indigo-500 via-violet-500 to-sky-500"
+                }`}
+              />
+              <div className="px-6 py-8 text-center sm:px-12 sm:py-12">
+                <div className="mb-4 flex flex-wrap items-center justify-center gap-2">
+                  <span
+                    className={`rounded-full px-3.5 py-1 text-xs font-bold uppercase tracking-wider ${
+                      isPollQ
+                        ? "bg-teal-50 text-teal-700 ring-1 ring-teal-200/70"
+                        : "bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200/70"
+                    }`}
+                  >
+                    {isPollQ ? "Live Poll" : "Question"} {state.questionIndex + 1} of{" "}
+                    {state.totalQuestions}
+                  </span>
+                  {!isPollQ && (
+                    <span className="rounded-full bg-amber-50 px-3 py-1 text-xs font-bold text-amber-700 ring-1 ring-amber-200/80">
+                      {state.currentQuestion.points.toLocaleString()} pts
+                    </span>
+                  )}
+                </div>
+                <h2 className="text-2xl font-extrabold leading-snug tracking-tight text-slate-900 sm:text-4xl lg:text-[2.65rem]">
+                  {state.currentQuestion.prompt}
+                </h2>
+              </div>
             </div>
 
             {/* Options Grid (animated live columns for Polls when Live Bars ON) */}
-            {state.currentQuestion.type === "poll" && state.liveCounts ? (
+            {isPollQ && state.liveCounts ? (
               <LivePollChart
                 options={state.currentQuestion.options}
                 counts={state.liveCounts}
@@ -576,7 +664,7 @@ export function HostPage() {
                 enableSound={!soundMuted}
               />
             ) : (
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div key={`opts-${state.currentQuestion.id}`} className="grid gap-4 sm:grid-cols-2">
               {state.currentQuestion.options.map((opt, idx) => {
                 const style = OPTION_STYLES[idx] ?? OPTION_STYLES[0];
                 const liveCount = state.liveCounts ? state.liveCounts[idx] ?? 0 : null;
@@ -587,7 +675,8 @@ export function HostPage() {
                 return (
                   <div
                     key={idx}
-                    className={`relative overflow-hidden rounded-2xl border-2 ${style.border} bg-white p-5 shadow-sm`}
+                    className={`animate-option-tile-in relative overflow-hidden rounded-2xl border-2 ${style.border} ${style.softBg} p-5 shadow-md shadow-slate-200/50 sm:p-6`}
+                    style={{ animationDelay: `${idx * 70}ms` }}
                   >
                     {liveCount !== null && (
                       <div
@@ -596,16 +685,18 @@ export function HostPage() {
                       />
                     )}
                     <div className="relative flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-3">
+                      <div className="flex items-center gap-4">
                         <span
-                          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-base font-black ${style.bg}`}
+                          className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl text-lg font-black shadow-sm ${style.bg}`}
                         >
                           {style.label}
                         </span>
-                        <span className="text-lg font-bold text-slate-900 sm:text-xl">{opt}</span>
+                        <span className="text-lg font-extrabold leading-snug text-slate-900 sm:text-xl">
+                          {opt}
+                        </span>
                       </div>
                       {liveCount !== null && (
-                        <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-sm font-extrabold text-slate-900">
+                        <span className="rounded-xl bg-white/90 px-3 py-1.5 text-base font-black text-slate-900 shadow-xs ring-1 ring-slate-200">
                           {liveCount}
                         </span>
                       )}
@@ -615,8 +706,28 @@ export function HostPage() {
               })}
             </div>
             )}
+
+            {/* Corner Brand & Late-Joiner Room Code Pill */}
+            <div className="flex justify-center pt-1">
+              <div className="inline-flex items-center gap-2.5 rounded-full border border-white/90 bg-white/80 px-4 py-1.5 text-xs font-semibold text-slate-600 shadow-xs backdrop-blur-sm">
+                <img
+                  src="/logo.png"
+                  alt="jkquiz.com"
+                  className="h-5 w-5 rounded-md object-contain"
+                />
+                <span className="font-bold text-slate-800">jkquiz.com</span>
+                <span className="text-slate-300">•</span>
+                <span>
+                  Join with code{" "}
+                  <span className="font-mono text-sm font-black tracking-wider text-indigo-700">
+                    {state.code}
+                  </span>
+                </span>
+              </div>
+            </div>
           </div>
-        )}
+          );
+        })()}
 
         {/* ---------- REVEAL ---------- */}
         {state.phase === "reveal" && state.currentQuestion && state.reveal && (() => {
@@ -775,6 +886,25 @@ export function HostPage() {
               })}
             </div>
             )}
+
+            {/* Corner Brand & Late-Joiner Room Code Pill */}
+            <div className="flex justify-center pt-1">
+              <div className="inline-flex items-center gap-2.5 rounded-full border border-white/90 bg-white/80 px-4 py-1.5 text-xs font-semibold text-slate-600 shadow-xs backdrop-blur-sm">
+                <img
+                  src="/logo.png"
+                  alt="jkquiz.com"
+                  className="h-5 w-5 rounded-md object-contain"
+                />
+                <span className="font-bold text-slate-800">jkquiz.com</span>
+                <span className="text-slate-300">•</span>
+                <span>
+                  Join with code{" "}
+                  <span className="font-mono text-sm font-black tracking-wider text-indigo-700">
+                    {state.code}
+                  </span>
+                </span>
+              </div>
+            </div>
           </div>
           );
         })()}
