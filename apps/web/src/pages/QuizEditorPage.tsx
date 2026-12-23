@@ -254,11 +254,10 @@ export function QuizEditorPage({ mode = "mcq" }: { mode?: QuestionType }) {
               type="button"
               disabled={saving}
               onClick={() => void saveQuiz(true)}
-              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold text-white shadow-sm transition disabled:opacity-60 ${
-                isPollMode
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold text-white shadow-sm transition disabled:opacity-60 ${isPollMode
                   ? "bg-teal-600 hover:bg-teal-700"
                   : "bg-indigo-600 hover:bg-indigo-700"
-              }`}
+                }`}
             >
               {saving ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -283,9 +282,8 @@ export function QuizEditorPage({ mode = "mcq" }: { mode?: QuestionType }) {
                 : "Create New Quiz"}
           </h1>
           <span
-            className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
-              isPollMode ? "bg-teal-50 text-teal-700" : "bg-indigo-50 text-indigo-700"
-            }`}
+            className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${isPollMode ? "bg-teal-50 text-teal-700" : "bg-indigo-50 text-indigo-700"
+              }`}
           >
             {isPollMode ? "Anonymous Voting" : "Scored Quiz"}
           </span>
@@ -410,7 +408,7 @@ export function QuizEditorPage({ mode = "mcq" }: { mode?: QuestionType }) {
                     onChange={(e) => handleGlobalPointsChange(Number(e.target.value))}
                     className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm font-semibold text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none focus:ring-4 focus:ring-indigo-100"
                   >
-                    {[500, 1000, 1500, 2000].map((pts) => (
+                    {[50, 100, 250500, 1000, 1500, 2000].map((pts) => (
                       <option key={pts} value={pts}>
                         {pts} points
                       </option>
@@ -429,9 +427,8 @@ export function QuizEditorPage({ mode = "mcq" }: { mode?: QuestionType }) {
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5">
                   <span
-                    className={`flex h-7 w-7 items-center justify-center rounded-lg text-xs font-bold text-white ${
-                      isPollMode ? "bg-teal-600" : "bg-indigo-600"
-                    }`}
+                    className={`flex h-7 w-7 items-center justify-center rounded-lg text-xs font-bold text-white ${isPollMode ? "bg-teal-600" : "bg-indigo-600"
+                      }`}
                   >
                     {qIdx + 1}
                   </span>
@@ -473,22 +470,20 @@ export function QuizEditorPage({ mode = "mcq" }: { mode?: QuestionType }) {
                     return (
                       <div
                         key={optIdx}
-                        className={`flex items-center gap-2 rounded-2xl border p-2 transition ${
-                          isCorrect
+                        className={`flex items-center gap-2 rounded-2xl border p-2 transition ${isCorrect
                             ? "border-emerald-400 bg-emerald-50 ring-2 ring-emerald-200"
                             : "border-slate-200 bg-slate-50"
-                        }`}
+                          }`}
                       >
                         {!isPollMode && (
                           <button
                             type="button"
                             onClick={() => updateQuestion(qIdx, { correctAnswer: optIdx })}
                             title="Mark as correct"
-                            className={`flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl transition ${
-                              isCorrect
+                            className={`flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl transition ${isCorrect
                                 ? "bg-emerald-600 text-white"
                                 : "bg-white text-slate-400 ring-1 ring-slate-200 hover:text-slate-700"
-                            }`}
+                              }`}
                           >
                             <CheckCircle2 className="h-5 w-5" />
                           </button>
@@ -544,11 +539,10 @@ export function QuizEditorPage({ mode = "mcq" }: { mode?: QuestionType }) {
                 },
               ])
             }
-            className={`flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-slate-300 bg-white py-4 text-sm font-semibold text-slate-600 transition ${
-              isPollMode
+            className={`flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-slate-300 bg-white py-4 text-sm font-semibold text-slate-600 transition ${isPollMode
                 ? "hover:border-teal-400 hover:bg-teal-50/40 hover:text-teal-700"
                 : "hover:border-indigo-400 hover:bg-indigo-50/40 hover:text-indigo-700"
-            }`}
+              }`}
           >
             <Plus className="h-4 w-4" />
             {isPollMode ? "Add Poll" : "Add Question"}
