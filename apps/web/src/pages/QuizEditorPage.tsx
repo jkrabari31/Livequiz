@@ -255,8 +255,8 @@ export function QuizEditorPage({ mode = "mcq" }: { mode?: QuestionType }) {
               disabled={saving}
               onClick={() => void saveQuiz(true)}
               className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold text-white shadow-sm transition disabled:opacity-60 ${isPollMode
-                  ? "bg-teal-600 hover:bg-teal-700"
-                  : "bg-indigo-600 hover:bg-indigo-700"
+                ? "bg-teal-600 hover:bg-teal-700"
+                : "bg-indigo-600 hover:bg-indigo-700"
                 }`}
             >
               {saving ? (
@@ -471,8 +471,8 @@ export function QuizEditorPage({ mode = "mcq" }: { mode?: QuestionType }) {
                       <div
                         key={optIdx}
                         className={`flex items-center gap-2 rounded-2xl border p-2 transition ${isCorrect
-                            ? "border-emerald-400 bg-emerald-50 ring-2 ring-emerald-200"
-                            : "border-slate-200 bg-slate-50"
+                          ? "border-emerald-400 bg-emerald-50 ring-2 ring-emerald-200"
+                          : "border-slate-200 bg-slate-50"
                           }`}
                       >
                         {!isPollMode && (
@@ -481,8 +481,8 @@ export function QuizEditorPage({ mode = "mcq" }: { mode?: QuestionType }) {
                             onClick={() => updateQuestion(qIdx, { correctAnswer: optIdx })}
                             title="Mark as correct"
                             className={`flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl transition ${isCorrect
-                                ? "bg-emerald-600 text-white"
-                                : "bg-white text-slate-400 ring-1 ring-slate-200 hover:text-slate-700"
+                              ? "bg-emerald-600 text-white"
+                              : "bg-white text-slate-400 ring-1 ring-slate-200 hover:text-slate-700"
                               }`}
                           >
                             <CheckCircle2 className="h-5 w-5" />
@@ -540,8 +540,8 @@ export function QuizEditorPage({ mode = "mcq" }: { mode?: QuestionType }) {
               ])
             }
             className={`flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-slate-300 bg-white py-4 text-sm font-semibold text-slate-600 transition ${isPollMode
-                ? "hover:border-teal-400 hover:bg-teal-50/40 hover:text-teal-700"
-                : "hover:border-indigo-400 hover:bg-indigo-50/40 hover:text-indigo-700"
+              ? "hover:border-teal-400 hover:bg-teal-50/40 hover:text-teal-700"
+              : "hover:border-indigo-400 hover:bg-indigo-50/40 hover:text-indigo-700"
               }`}
           >
             <Plus className="h-4 w-4" />
