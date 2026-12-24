@@ -123,8 +123,13 @@ export function HomePage() {
           <div className="flex flex-wrap items-center gap-2">
             {user ? (
               <>
-                <span className="hidden rounded-full bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-700 sm:inline">
-                  {user.name}
+                <span className="hidden items-center gap-1.5 rounded-full border border-indigo-200/80 bg-white/90 px-3.5 py-1.5 text-xs font-semibold text-slate-600 shadow-xs backdrop-blur-sm sm:inline-flex">
+                  <span aria-hidden="true">👋</span>
+                  <span>Welcome!</span>
+                  <span className="bg-gradient-to-r from-indigo-600 via-violet-600 to-teal-600 bg-clip-text font-extrabold text-transparent">
+                    {user.name}
+                  </span>
+                  <span aria-hidden="true">✨</span>
                 </span>
                 <button
                   onClick={() => navigate("/create-poll")}
@@ -143,7 +148,7 @@ export function HomePage() {
                 <button
                   onClick={() => void logout()}
                   title="Sign out"
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-gradient-to-r from-rose-500 to-orange-500 px-3.5 py-2 text-sm font-semibold text-white shadow-sm shadow-rose-200/80 transition hover:from-rose-600 hover:to-orange-600 active:scale-[0.98]"
                 >
                   <LogOut className="h-4 w-4" />
                   <span className="hidden sm:inline">Logout</span>
