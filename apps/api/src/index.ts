@@ -1,13 +1,37 @@
 import {
   SAMPLE_QUIZ_QUESTIONS,
+  isPollQuestionType,
   normalizeRoomCode,
   validateQuizInput,
   type AuthUser,
   type CreateQuizInput,
   type LeaderboardEntry,
+  type PollSummary,
+  type QuestionType,
   type Quiz,
+  type QuizQuestion,
   type QuizSummary,
 } from "@panquiz/shared";
+
+const VALID_TYPES = new Set<QuestionType>(["mcq", "poll", "word_cloud", "open_text", "rating"]);
+
+function sanitizeQuestionList(questions: QuizQuestion[]): QuizQuestion[] {
+  return questions.map((q, idx) => {
+    const type: QuestionType = VALID_TYPES.has(q.type) ? q.type : "mcq";
+    const isPoll = isPollQuestionType(type);
+    return {
+      ...q,
+      id: q.id || `q-${idx + 1}-${crypto.randomUUID().slice(0, 6)}`,
+      type,
+      correctAnswer: isPoll ? -1 : q.correctAnswer,
+      prompt: q.prompt.trim(),
+      options:
+        type === "word_cloud" || type === "open_text"
+          ? []
+          : q.options.map((o) => o.trim()),
+    };
+  });
+}
 import {
   extractBearerToken,
   generateSessionToken,
@@ -401,7 +425,7 @@ export default {
           new Request("https://room.internal/init", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ code, hostToken, quiz }),
+            body: JSON.stringify({ code, hostToken, ownerId: currentUser.id, quiz }),
           })
         );
         if (initRes.ok) {
@@ -430,10 +454,12 @@ export default {
         let questionCount = 0;
         let isPoll = false;
         try {
-          const parsed = JSON.parse(row.questions_json) as Array<{ type?: string }>;
+          const parsed = JSON.parse(row.questions_json) as Array<{ type?: QuestionType }>;
           if (Array.isArray(parsed)) {
             questionCount = parsed.length;
-            isPoll = parsed.length > 0 && parsed.every((q) => q?.type === "poll");
+            isPoll =
+              parsed.length > 0 &&
+              parsed.every((q) => Boolean(q?.type && isPollQuestionType(q.type)));
           }
         } catch {
           questionCount = 0;
@@ -465,14 +491,7 @@ export default {
 
       const now = Date.now();
       const id = crypto.randomUUID();
-      const cleanQuestions = body.questions.map((q, idx) => ({
-        ...q,
-        id: q.id || `q-${idx + 1}-${crypto.randomUUID().slice(0, 6)}`,
-        type: (q.type === "poll" ? "poll" : "mcq") as "mcq" | "poll",
-        correctAnswer: q.type === "poll" ? -1 : q.correctAnswer,
-        prompt: q.prompt.trim(),
-        options: q.options.map((o) => o.trim()),
-      }));
+      const cleanQuestions = sanitizeQuestionList(body.questions);
 
       await env.DB.prepare(
         `INSERT INTO quizzes (id, owner_id, title, description, questions_json, created_at, updated_at)
@@ -498,6 +517,56 @@ export default {
         updatedAt: now,
       };
       return json({ quiz: created }, 201);
+    }
+
+    // ---- Duplicate Quiz / Poll ----
+    const dupMatch = pathname.match(/^\/api\/quizzes\/([a-zA-Z0-9_-]+)\/duplicate$/);
+    if (dupMatch && request.method === "POST") {
+      const sourceId = dupMatch[1];
+      const row = await env.DB.prepare(
+        "SELECT id, owner_id, title, description, questions_json FROM quizzes WHERE id = ?"
+      )
+        .bind(sourceId)
+        .first<{
+          id: string;
+          owner_id: string | null;
+          title: string;
+          description: string;
+          questions_json: string;
+        }>();
+      if (!row) return json({ error: "Item not found." }, 404);
+      if (row.owner_id !== currentUser.id) {
+        return json({ error: "You do not have access to this item." }, 403);
+      }
+
+      const sourceQuestions = JSON.parse(row.questions_json) as QuizQuestion[];
+      const clonedQuestions = sourceQuestions.map((q, idx) => ({
+        ...q,
+        id: `q-${idx + 1}-${crypto.randomUUID().slice(0, 6)}`,
+      }));
+      const newId = crypto.randomUUID();
+      const newTitle = `${row.title} (Copy)`.slice(0, 120);
+      const now = Date.now();
+
+      await env.DB.prepare(
+        `INSERT INTO quizzes (id, owner_id, title, description, questions_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+        .bind(newId, currentUser.id, newTitle, row.description, JSON.stringify(clonedQuestions), now, now)
+        .run();
+
+      const isPoll =
+        clonedQuestions.length > 0 &&
+        clonedQuestions.every((q) => isPollQuestionType(q.type));
+      const summary: QuizSummary = {
+        id: newId,
+        title: newTitle,
+        description: row.description,
+        questionCount: clonedQuestions.length,
+        isPoll,
+        updatedAt: now,
+      };
+      return json({ quiz: summary }, 201);
     }
 
     // ---- Get / Update / Delete single quiz ----
@@ -547,14 +616,7 @@ export default {
         }
 
         const now = Date.now();
-        const cleanQuestions = body.questions.map((q, idx) => ({
-          ...q,
-          id: q.id || `q-${idx + 1}-${crypto.randomUUID().slice(0, 6)}`,
-          type: (q.type === "poll" ? "poll" : "mcq") as "mcq" | "poll",
-          correctAnswer: q.type === "poll" ? -1 : q.correctAnswer,
-          prompt: q.prompt.trim(),
-          options: q.options.map((o) => o.trim()),
-        }));
+        const cleanQuestions = sanitizeQuestionList(body.questions);
 
         await env.DB.prepare(
           `UPDATE quizzes SET title = ?, description = ?, questions_json = ?, updated_at = ? WHERE id = ?`
@@ -585,15 +647,46 @@ export default {
     // ---- List recent sessions ----
     if (pathname === "/api/sessions" && request.method === "GET") {
       const result = await env.DB.prepare(
-        `SELECT id, quiz_id, quiz_title, room_code, player_count, question_count, started_at, ended_at
-         FROM sessions WHERE owner_id = ? ORDER BY ended_at DESC LIMIT 30`
+        `SELECT id, quiz_id, quiz_title, room_code, player_count, question_count, results_json, started_at, ended_at
+         FROM sessions WHERE owner_id = ? ORDER BY ended_at DESC LIMIT 50`
       )
         .bind(currentUser.id)
-        .all();
-      return json({ sessions: result.results ?? [] });
+        .all<{
+          id: string;
+          quiz_id: string | null;
+          quiz_title: string;
+          room_code: string;
+          player_count: number;
+          question_count: number;
+          results_json: string;
+          started_at: number;
+          ended_at: number;
+        }>();
+
+      const sessions = (result.results ?? []).map((row) => {
+        let isPoll = false;
+        try {
+          const parsed = JSON.parse(row.results_json) as { kind?: string };
+          isPoll = !Array.isArray(parsed) && parsed?.kind === "poll";
+        } catch {
+          isPoll = false;
+        }
+        return {
+          id: row.id,
+          quiz_id: row.quiz_id,
+          quiz_title: row.quiz_title,
+          room_code: row.room_code,
+          player_count: row.player_count,
+          question_count: row.question_count,
+          started_at: row.started_at,
+          ended_at: row.ended_at,
+          is_poll: isPoll,
+        };
+      });
+      return json({ sessions });
     }
 
-    // ---- Export session CSV ----
+    // ---- Export session CSV (Quiz standings OR anonymous Poll results) ----
     const csvMatch = pathname.match(/^\/api\/sessions\/([a-zA-Z0-9_-]+)\/csv$/);
     if (csvMatch && request.method === "GET") {
       const sessionId = csvMatch[1];
@@ -608,13 +701,51 @@ export default {
         return json({ error: "You do not have access to this session." }, 403);
       }
 
-      const standings = JSON.parse(row.results_json) as LeaderboardEntry[];
-      const lines = [
-        ["Rank", "Name", "Score", "Correct Answers"].join(","),
-        ...standings.map((s) =>
-          [s.rank, escapeCsvCell(s.name), s.score, s.correctCount].join(",")
-        ),
-      ];
+      const parsed = JSON.parse(row.results_json) as
+        | LeaderboardEntry[]
+        | { kind: "poll"; pollSummaries: PollSummary[] };
+      const lines: string[] = [];
+
+      if (!Array.isArray(parsed) && parsed?.kind === "poll") {
+        lines.push(["Question", "Type", "Response / Option", "Count", "Percentage / Info"].join(","));
+        for (const poll of parsed.pollSummaries ?? []) {
+          const pType = poll.questionType ?? "poll";
+          if (pType === "word_cloud") {
+            for (const wc of poll.wordCounts ?? []) {
+              lines.push([escapeCsvCell(poll.prompt), "Word Cloud", escapeCsvCell(wc.word), wc.count, ""].join(","));
+            }
+          } else if (pType === "open_text") {
+            for (const txt of poll.textResponses ?? []) {
+              lines.push([escapeCsvCell(poll.prompt), "Open Text", escapeCsvCell(txt), 1, ""].join(","));
+            }
+          } else if (pType === "rating") {
+            const avg = poll.averageRating ?? 0;
+            const scale = poll.scaleMax ?? poll.options.length;
+            poll.options.forEach((opt, idx) => {
+              const votes = poll.counts[idx] ?? 0;
+              const pct = poll.totalVotes > 0 ? Math.round((votes / poll.totalVotes) * 100) : 0;
+              lines.push(
+                [escapeCsvCell(poll.prompt), `Rating 1-${scale}`, escapeCsvCell(opt), votes, `${pct}% (Avg: ${avg}/${scale})`].join(",")
+              );
+            });
+          } else {
+            const maxVotes = Math.max(0, ...poll.counts);
+            poll.options.forEach((opt, idx) => {
+              const votes = poll.counts[idx] ?? 0;
+              const pct = poll.totalVotes > 0 ? Math.round((votes / poll.totalVotes) * 100) : 0;
+              const win = maxVotes > 0 && votes === maxVotes ? "Winner" : "";
+              lines.push([escapeCsvCell(poll.prompt), "Poll", escapeCsvCell(opt), votes, `${pct}% ${win}`.trim()].join(","));
+            });
+          }
+        }
+      } else {
+        const standings = Array.isArray(parsed) ? parsed : [];
+        lines.push(["Rank", "Name", "Score", "Correct Answers"].join(","));
+        for (const s of standings) {
+          lines.push([s.rank, escapeCsvCell(s.name), s.score, s.correctCount].join(","));
+        }
+      }
+
       const safeTitle = row.quiz_title.replace(/[^a-zA-Z0-9-_]+/g, "-").slice(0, 40) || "quiz";
 
       return new Response(lines.join("\r\n"), {

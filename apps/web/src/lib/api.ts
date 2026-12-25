@@ -6,6 +6,7 @@ import type {
   PollSummary,
   Quiz,
   QuizSummary,
+  SessionSummary,
 } from "@panquiz/shared";
 
 const API_BASE = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, "") ?? "";
@@ -85,6 +86,26 @@ export const api = {
       body: JSON.stringify(input),
     }),
   deleteQuiz: (id: string) => request<{ ok: boolean }>(`/api/quizzes/${id}`, { method: "DELETE" }),
+  duplicateQuiz: (id: string) =>
+    request<{ quiz: QuizSummary }>(`/api/quizzes/${id}/duplicate`, { method: "POST" }),
+  listSessions: () => request<{ sessions: SessionSummary[] }>("/api/sessions"),
+  downloadSessionCsv: async (sessionId: string, title: string, roomCode: string) => {
+    const token = getAuthToken();
+    const res = await fetch(getApiUrl(`/api/sessions/${sessionId}/csv`), {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) {
+      throw new Error("Could not download CSV.");
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    const safe = title.replace(/[^a-zA-Z0-9-_]+/g, "-").slice(0, 40) || "session";
+    a.download = `${safe}-${roomCode}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  },
   createRoom: (quizId: string) =>
     request<{ code: string; hostToken: string; quizTitle: string; questionCount: number }>(
       "/api/rooms",
@@ -127,17 +148,36 @@ export function downloadPollResultsCsv(
     const s = String(v);
     return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
-  const lines: string[] = [["Poll Question", "Option", "Votes", "Percentage", "Winner"].join(",")];
+  const lines: string[] = [["Question", "Type", "Response / Option", "Count", "Percentage / Info"].join(",")];
   for (const poll of pollSummaries) {
-    const maxVotes = Math.max(0, ...poll.counts);
-    poll.options.forEach((opt, idx) => {
-      const votes = poll.counts[idx] ?? 0;
-      const pct = poll.totalVotes > 0 ? Math.round((votes / poll.totalVotes) * 100) : 0;
-      const isWinner = maxVotes > 0 && votes === maxVotes ? "Winner" : "";
-      lines.push(
-        [escape(poll.prompt), escape(opt), votes, `${pct}%`, isWinner].join(",")
-      );
-    });
+    const pType = poll.questionType ?? "poll";
+    if (pType === "word_cloud") {
+      for (const wc of poll.wordCounts ?? []) {
+        lines.push([escape(poll.prompt), "Word Cloud", escape(wc.word), wc.count, ""].join(","));
+      }
+    } else if (pType === "open_text") {
+      for (const txt of poll.textResponses ?? []) {
+        lines.push([escape(poll.prompt), "Open Text", escape(txt), 1, ""].join(","));
+      }
+    } else if (pType === "rating") {
+      const avg = poll.averageRating ?? 0;
+      const scale = poll.scaleMax ?? poll.options.length;
+      poll.options.forEach((opt, idx) => {
+        const votes = poll.counts[idx] ?? 0;
+        const pct = poll.totalVotes > 0 ? Math.round((votes / poll.totalVotes) * 100) : 0;
+        lines.push(
+          [escape(poll.prompt), `Rating 1-${scale}`, escape(opt), votes, `${pct}% (Avg: ${avg}/${scale})`].join(",")
+        );
+      });
+    } else {
+      const maxVotes = Math.max(0, ...poll.counts);
+      poll.options.forEach((opt, idx) => {
+        const votes = poll.counts[idx] ?? 0;
+        const pct = poll.totalVotes > 0 ? Math.round((votes / poll.totalVotes) * 100) : 0;
+        const isWinner = maxVotes > 0 && votes === maxVotes ? "Winner" : "";
+        lines.push([escape(poll.prompt), "Poll", escape(opt), votes, `${pct}% ${isWinner}`.trim()].join(","));
+      });
+    }
   }
   const blob = new Blob([lines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);

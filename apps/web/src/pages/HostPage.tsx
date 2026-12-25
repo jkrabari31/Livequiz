@@ -21,19 +21,27 @@ import {
   Volume2,
   VolumeX,
   Download,
+  Maximize2,
+  Minimize2,
 } from "lucide-react";
-import type {
-  ClientToServerMessage,
-  HostState,
-  LeaderboardEntry,
-  PollSummary,
-  ServerToClientMessage,
+import {
+  getRatingScaleMax,
+  isPollQuestionType,
+  isTrueFalseQuestion,
+  type ClientToServerMessage,
+  type HostState,
+  type LeaderboardEntry,
+  type PollSummary,
+  type ServerToClientMessage,
 } from "@panquiz/shared";
 import { downloadPollResultsCsv, downloadStandingsCsv, getRoomWsUrl } from "../lib/api";
 import { getHostToken, OPTION_STYLES } from "../lib/constants";
 import { quizAudio } from "../lib/audio";
 import { FinalPodium } from "../components/FinalPodium";
 import { LivePollChart } from "../components/LivePollChart";
+import { WordCloudView } from "../components/WordCloudView";
+import { OpenTextWall } from "../components/OpenTextWall";
+import { RatingChart } from "../components/RatingChart";
 import { useCountdown } from "../hooks/useCountdown";
 
 export function HostPage() {
@@ -46,9 +54,28 @@ export function HostPage() {
   const [copied, setCopied] = useState(false);
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
   const [soundMuted, setSoundMuted] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [reactions, setReactions] = useState<{ id: string; emoji: string; rightPct: number }[]>([]);
   const lastTickRef = useRef<number | null>(null);
   const prevPhaseRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener("fullscreenchange", onFsChange);
+    return () => document.removeEventListener("fullscreenchange", onFsChange);
+  }, []);
+
+  const toggleFullscreen = async () => {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch {
+      // ignore unsupported fullscreen errors
+    }
+  };
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
@@ -112,6 +139,8 @@ export function HostPage() {
                     endTime: msg.endTime,
                     answeredCount: 0,
                     liveCounts: prev.showLiveBars ? msg.question.options.map(() => 0) : null,
+                    liveWords: prev.showLiveBars && msg.question.type === "word_cloud" ? [] : null,
+                    liveTexts: prev.showLiveBars && msg.question.type === "open_text" ? [] : null,
                     reveal: null,
                   }
                 : prev
@@ -125,6 +154,8 @@ export function HostPage() {
                     answeredCount: msg.answeredCount,
                     connectedCount: msg.connectedCount,
                     liveCounts: msg.liveCounts,
+                    liveWords: msg.liveWords ?? prev.liveWords,
+                    liveTexts: msg.liveTexts ?? prev.liveTexts,
                   }
                 : prev
             );
@@ -353,6 +384,14 @@ export function HostPage() {
 
           <div className="flex items-center gap-2.5">
             <button
+              onClick={() => void toggleFullscreen()}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-slate-200 bg-white/90 px-3 py-1.5 text-xs font-semibold text-slate-600 shadow-xs transition hover:bg-white hover:text-slate-900"
+              title={isFullscreen ? "Exit full screen" : "Full screen mode"}
+            >
+              {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+              <span className="hidden sm:inline">{isFullscreen ? "Exit" : "Full Screen"}</span>
+            </button>
+            <button
               onClick={toggleSound}
               className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
                 soundMuted
@@ -567,7 +606,12 @@ export function HostPage() {
 
         {/* ---------- ACTIVE QUESTION ---------- */}
         {state.phase === "question" && state.currentQuestion && (() => {
-          const isPollQ = state.currentQuestion.type === "poll";
+          const isPollQ = isPollQuestionType(state.currentQuestion.type);
+          const isWordCloudQ = state.currentQuestion.type === "word_cloud";
+          const isOpenTextQ = state.currentQuestion.type === "open_text";
+          const isRatingQ = state.currentQuestion.type === "rating";
+          const isTFQ = isTrueFalseQuestion(state.currentQuestion);
+          const ratingScale = getRatingScaleMax(state.currentQuestion);
           const isCritical = countdown.remainingSec <= 5;
           const isWarning = countdown.remainingSec > 5 && countdown.remainingSec <= 10;
           const ringRadius = 31;
@@ -713,14 +757,59 @@ export function HostPage() {
               </div>
             </div>
 
-            {/* Options Grid (animated live columns for Polls when Live Bars ON) */}
-            {isPollQ && state.liveCounts ? (
+            {/* Options / Live Visualization */}
+            {isWordCloudQ && state.showLiveBars ? (
+              <WordCloudView
+                words={state.liveWords ?? []}
+                totalResponses={state.answeredCount}
+              />
+            ) : isOpenTextQ && state.showLiveBars ? (
+              <OpenTextWall responses={state.liveTexts ?? []} />
+            ) : isRatingQ && state.liveCounts ? (
+              <RatingChart
+                scaleMax={ratingScale}
+                counts={state.liveCounts}
+                totalVotes={state.answeredCount}
+              />
+            ) : isPollQ && state.currentQuestion.type === "poll" && state.liveCounts ? (
               <LivePollChart
                 options={state.currentQuestion.options}
                 counts={state.liveCounts}
                 totalVotes={state.answeredCount}
                 enableSound={!soundMuted}
               />
+            ) : isWordCloudQ ? (
+              <WordCloudView words={[]} totalResponses={state.answeredCount} />
+            ) : isOpenTextQ ? (
+              <OpenTextWall responses={[]} />
+            ) : isRatingQ ? (
+              <div className="rounded-3xl border border-amber-200 bg-white/85 px-6 py-8 text-center text-sm font-semibold text-amber-800 shadow-sm backdrop-blur-sm">
+                Audience is rating on a scale of 1 to {ratingScale} — click &ldquo;Show Live Bars&rdquo; to watch live results!
+              </div>
+            ) : isTFQ ? (
+              <div key={`opts-${state.currentQuestion.id}`} className="grid grid-cols-2 gap-4 sm:gap-6">
+                {[
+                  { label: "True", bg: "from-emerald-500 to-teal-500", border: "border-emerald-300", icon: "✓" },
+                  { label: "False", bg: "from-rose-500 to-red-500", border: "border-rose-300", icon: "✗" },
+                ].map((tf, idx) => {
+                  const liveCount = state.liveCounts ? state.liveCounts[idx] ?? 0 : null;
+                  return (
+                    <div
+                      key={tf.label}
+                      className={`animate-option-tile-in flex flex-col items-center justify-center rounded-3xl border-2 ${tf.border} bg-gradient-to-br ${tf.bg} px-6 py-10 text-white shadow-lg sm:py-12`}
+                      style={{ animationDelay: `${idx * 80}ms` }}
+                    >
+                      <span className="text-4xl font-black sm:text-5xl">{tf.icon}</span>
+                      <span className="mt-2 text-2xl font-black sm:text-3xl">{tf.label}</span>
+                      {liveCount !== null && (
+                        <span className="mt-3 rounded-full bg-black/20 px-4 py-1 text-sm font-extrabold">
+                          {liveCount} {liveCount === 1 ? "vote" : "votes"}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             ) : (
             <div key={`opts-${state.currentQuestion.id}`} className="grid gap-4 sm:grid-cols-2">
               {state.currentQuestion.options.map((opt, idx) => {
@@ -789,7 +878,11 @@ export function HostPage() {
 
         {/* ---------- REVEAL ---------- */}
         {state.phase === "reveal" && state.currentQuestion && state.reveal && (() => {
-          const isPoll = state.reveal.questionType === "poll";
+          const isPoll = isPollQuestionType(state.reveal.questionType);
+          const isWordCloud = state.reveal.questionType === "word_cloud";
+          const isOpenText = state.reveal.questionType === "open_text";
+          const isRating = state.reveal.questionType === "rating";
+          const ratingScale = getRatingScaleMax(state.currentQuestion);
           const maxVotes = Math.max(0, ...state.reveal.counts);
           const topIdx = maxVotes > 0 ? state.reveal.counts.indexOf(maxVotes) : -1;
           return (
@@ -857,11 +950,27 @@ export function HostPage() {
               </div>
               {isPoll ? (
                 <div className="rounded-2xl border border-teal-200 bg-teal-50 p-4 shadow-sm">
-                  <div className="text-xs font-medium text-teal-700">Most Popular</div>
+                  <div className="text-xs font-medium text-teal-700">
+                    {isRating
+                      ? "Average Rating"
+                      : isWordCloud
+                        ? "Top Word"
+                        : isOpenText
+                          ? "Anonymous Mode"
+                          : "Most Popular"}
+                  </div>
                   <div className="mt-1 truncate text-lg font-extrabold text-teal-900">
-                    {topIdx >= 0
-                      ? `${OPTION_STYLES[topIdx]?.label}: ${state.currentQuestion.options[topIdx]}`
-                      : "No votes yet"}
+                    {isRating
+                      ? `${(state.reveal.averageRating ?? 0).toFixed(1)} / ${ratingScale}`
+                      : isWordCloud
+                        ? state.reveal.wordCounts?.[0]?.word
+                          ? `${state.reveal.wordCounts[0].word} (${state.reveal.wordCounts[0].count})`
+                          : "No words yet"
+                        : isOpenText
+                          ? `${state.reveal.textResponses?.length ?? 0} answers`
+                          : topIdx >= 0
+                            ? `${OPTION_STYLES[topIdx]?.label}: ${state.currentQuestion.options[topIdx]}`
+                            : "No votes yet"}
                   </div>
                 </div>
               ) : (
@@ -881,7 +990,20 @@ export function HostPage() {
               )}
             </div>
 
-            {isPoll ? (
+            {isWordCloud ? (
+              <WordCloudView
+                words={state.reveal.wordCounts ?? []}
+                totalResponses={state.reveal.totalAnswered}
+              />
+            ) : isOpenText ? (
+              <OpenTextWall responses={state.reveal.textResponses ?? []} />
+            ) : isRating ? (
+              <RatingChart
+                scaleMax={ratingScale}
+                counts={state.reveal.counts}
+                totalVotes={state.reveal.totalAnswered}
+              />
+            ) : isPoll ? (
               <LivePollChart
                 options={state.currentQuestion.options}
                 counts={state.reveal.counts}
@@ -1124,6 +1246,17 @@ function PollResultsSummary({
                   </span>
                 </div>
 
+                {poll.questionType === "word_cloud" ? (
+                  <WordCloudView words={poll.wordCounts ?? []} totalResponses={poll.totalVotes} />
+                ) : poll.questionType === "open_text" ? (
+                  <OpenTextWall responses={poll.textResponses ?? []} />
+                ) : poll.questionType === "rating" ? (
+                  <RatingChart
+                    scaleMax={poll.scaleMax ?? (poll.options.length === 10 ? 10 : 5)}
+                    counts={poll.counts}
+                    totalVotes={poll.totalVotes}
+                  />
+                ) : (
                 <div className="space-y-2.5">
                   {poll.options.map((opt, idx) => {
                     const style = OPTION_STYLES[idx] ?? OPTION_STYLES[0];
@@ -1173,6 +1306,7 @@ function PollResultsSummary({
                     );
                   })}
                 </div>
+                )}
               </div>
             );
           })}

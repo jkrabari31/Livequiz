@@ -15,6 +15,8 @@ import {
   LogOut,
   Lock,
   UserPlus,
+  Copy,
+  History,
 } from "lucide-react";
 import { normalizeRoomCode, type QuizSummary } from "@panquiz/shared";
 import { api } from "../lib/api";
@@ -33,6 +35,7 @@ export function HomePage() {
   const [loading, setLoading] = useState(false);
   const [apiError, setApiError] = useState("");
   const [launchingId, setLaunchingId] = useState<string | null>(null);
+  const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
 
   const loadQuizzes = async () => {
     setLoading(true);
@@ -78,6 +81,19 @@ export function HomePage() {
     } catch (err) {
       setApiError(err instanceof Error ? err.message : "Could not start the quiz.");
       setLaunchingId(null);
+    }
+  };
+
+  const handleDuplicate = async (quiz: QuizSummary) => {
+    setDuplicatingId(quiz.id);
+    setApiError("");
+    try {
+      const res = await api.duplicateQuiz(quiz.id);
+      setQuizzes((prev) => [res.quiz, ...prev]);
+    } catch (err) {
+      setApiError(err instanceof Error ? err.message : "Could not duplicate item.");
+    } finally {
+      setDuplicatingId(null);
     }
   };
 
@@ -131,6 +147,14 @@ export function HomePage() {
                   </span>
                   <span aria-hidden="true">✨</span>
                 </span>
+                <button
+                  onClick={() => navigate("/history")}
+                  title="Session History"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white/90 px-3 py-2 text-sm font-semibold text-slate-700 shadow-xs transition hover:bg-white hover:text-slate-900"
+                >
+                  <History className="h-4 w-4 text-indigo-600" />
+                  <span className="hidden md:inline">History</span>
+                </button>
                 <button
                   onClick={() => navigate("/create-poll")}
                   className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-teal-600 px-3.5 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-teal-700 active:scale-[0.98]"
@@ -418,6 +442,18 @@ export function HomePage() {
                               className="cursor-pointer rounded-xl border border-slate-200 bg-white p-2.5 text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900"
                             >
                               <Pencil className="h-4 w-4" />
+                            </button>
+                            <button
+                              onClick={() => void handleDuplicate(quiz)}
+                              disabled={duplicatingId === quiz.id}
+                              title={isPoll ? "Duplicate poll" : "Duplicate quiz"}
+                              className="cursor-pointer rounded-xl border border-slate-200 bg-white p-2.5 text-slate-600 transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700 disabled:opacity-50"
+                            >
+                              {duplicatingId === quiz.id ? (
+                                <Loader2 className="h-4 w-4 animate-spin" />
+                              ) : (
+                                <Copy className="h-4 w-4" />
+                              )}
                             </button>
                             <button
                               onClick={() => void handleDelete(quiz)}

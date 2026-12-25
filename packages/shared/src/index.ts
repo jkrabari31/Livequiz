@@ -1,4 +1,33 @@
-export type QuestionType = "mcq" | "poll";
+export type QuestionType = "mcq" | "poll" | "word_cloud" | "open_text" | "rating";
+
+export function isPollQuestionType(type: QuestionType): boolean {
+  return type === "poll" || type === "word_cloud" || type === "open_text" || type === "rating";
+}
+
+export function isTrueFalseQuestion(q: { type: QuestionType; config?: Record<string, unknown> }): boolean {
+  return q.type === "mcq" && q.config?.subtype === "true_false";
+}
+
+export function getRatingScaleMax(q: { config?: Record<string, unknown> }): 5 | 10 {
+  return q.config?.scaleMax === 10 ? 10 : 5;
+}
+
+export interface WordCountEntry {
+  word: string;
+  count: number;
+}
+
+export interface SessionSummary {
+  id: string;
+  quiz_id: string | null;
+  quiz_title: string;
+  room_code: string;
+  player_count: number;
+  question_count: number;
+  started_at: number;
+  ended_at: number;
+  is_poll?: boolean;
+}
 
 export interface AuthUser {
   id: string;
@@ -92,6 +121,9 @@ export interface RevealData {
   totalAnswered: number;
   totalPlayers: number;
   correctPct: number;
+  wordCounts?: WordCountEntry[];
+  textResponses?: string[];
+  averageRating?: number;
 }
 
 export interface PlayerReveal {
@@ -108,14 +140,22 @@ export interface PlayerReveal {
   streak: number;
   counts?: number[];
   totalAnswered?: number;
+  submittedText?: string;
+  wordCounts?: WordCountEntry[];
+  averageRating?: number;
 }
 
 export interface PollSummary {
   questionId: string;
+  questionType?: QuestionType;
   prompt: string;
   options: string[];
   counts: number[];
   totalVotes: number;
+  wordCounts?: WordCountEntry[];
+  textResponses?: string[];
+  averageRating?: number;
+  scaleMax?: 5 | 10;
 }
 
 export interface HostState {
@@ -135,6 +175,8 @@ export interface HostState {
   connectedCount: number;
   showLiveBars: boolean;
   liveCounts: number[] | null;
+  liveWords?: WordCountEntry[] | null;
+  liveTexts?: string[] | null;
   reveal: RevealData | null;
   leaderboard: LeaderboardEntry[];
   finalStandings: LeaderboardEntry[];
@@ -161,6 +203,7 @@ export interface PlayerState {
   endTime: number | null;
   serverTime: number;
   lockedOption: number | null;
+  lockedText?: string | null;
   lastReveal: PlayerReveal | null;
 }
 
@@ -177,6 +220,7 @@ export type ClientToServerMessage =
   | { type: "SET_LIVE_BARS"; enabled: boolean }
   | { type: "KICK_PLAYER"; playerId: string }
   | { type: "SUBMIT_ANSWER"; questionId: string; optionIndex: number }
+  | { type: "SUBMIT_TEXT"; questionId: string; text: string }
   | { type: "SEND_REACTION"; emoji: ReactionEmoji }
   | { type: "PING"; clientTime: number };
 
@@ -190,8 +234,10 @@ export type ServerToClientMessage =
       totalPlayers: number;
       connectedCount: number;
       liveCounts: number[] | null;
+      liveWords?: WordCountEntry[] | null;
+      liveTexts?: string[] | null;
     }
-  | { type: "ANSWER_LOCKED"; questionId: string; optionIndex: number }
+  | { type: "ANSWER_LOCKED"; questionId: string; optionIndex: number; text?: string }
   | {
       type: "QUESTION_STARTED";
       questionIndex: number;
@@ -298,16 +344,24 @@ export function validateQuizInput(input: CreateQuizInput): string | null {
     if (!q.prompt || !q.prompt.trim()) {
       return `Question ${i + 1} prompt is required.`;
     }
-    if (!Array.isArray(q.options) || q.options.length < 2 || q.options.length > 4) {
-      return `Question ${i + 1} must have 2 to 4 options.`;
-    }
-    for (let j = 0; j < q.options.length; j++) {
-      if (!q.options[j] || !q.options[j].trim()) {
-        return `Question ${i + 1}, option ${OPTION_LABELS[j] ?? j + 1} cannot be empty.`;
+    if (q.type === "word_cloud" || q.type === "open_text") {
+      // No options required for free-text poll types
+    } else if (q.type === "rating") {
+      if (!Array.isArray(q.options) || q.options.length < 2 || q.options.length > 10) {
+        return `Rating question ${i + 1} must have a valid scale (1–5 or 1–10).`;
+      }
+    } else {
+      if (!Array.isArray(q.options) || q.options.length < 2 || q.options.length > 4) {
+        return `Question ${i + 1} must have 2 to 4 options.`;
+      }
+      for (let j = 0; j < q.options.length; j++) {
+        if (!q.options[j] || !q.options[j].trim()) {
+          return `Question ${i + 1}, option ${OPTION_LABELS[j] ?? j + 1} cannot be empty.`;
+        }
       }
     }
     if (
-      q.type !== "poll" &&
+      !isPollQuestionType(q.type) &&
       (typeof q.correctAnswer !== "number" ||
         q.correctAnswer < 0 ||
         q.correctAnswer >= q.options.length)

@@ -13,6 +13,9 @@ import {
 } from "lucide-react";
 import {
   REACTION_EMOJIS,
+  getRatingScaleMax,
+  isPollQuestionType,
+  isTrueFalseQuestion,
   isValidPlayerName,
   normalizeRoomCode,
   sanitizePlayerName,
@@ -50,6 +53,7 @@ export function PlayPage() {
   const [connStatus, setConnStatus] = useState<"idle" | "connecting" | "connected" | "reconnecting">("idle");
   const [kickedMsg, setKickedMsg] = useState("");
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
+  const [textInput, setTextInput] = useState("");
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
@@ -114,6 +118,7 @@ export function PlayPage() {
             break;
           case "QUESTION_STARTED":
             setClockOffsetMs(msg.serverTime - Date.now());
+            setTextInput("");
             setState((prev) =>
               prev
                 ? {
@@ -125,6 +130,7 @@ export function PlayPage() {
                     startedAt: msg.startedAt,
                     endTime: msg.endTime,
                     lockedOption: null,
+                    lockedText: null,
                     lastReveal: null,
                   }
                 : prev
@@ -133,7 +139,7 @@ export function PlayPage() {
           case "ANSWER_LOCKED":
             setState((prev) =>
               prev && prev.currentQuestion?.id === msg.questionId
-                ? { ...prev, lockedOption: msg.optionIndex }
+                ? { ...prev, lockedOption: msg.optionIndex, lockedText: msg.text ?? null }
                 : prev
             );
             break;
@@ -371,9 +377,33 @@ export function PlayPage() {
   }
 
   const reveal = state.lastReveal;
-  const isPollQuestion = state.currentQuestion?.type === "poll";
-  const isPollReveal = Boolean(reveal && (reveal.questionType === "poll" || isPollQuestion));
-  const isLocked = state.phase === "question" && state.lockedOption !== null;
+  const currentQ = state.currentQuestion;
+  const isPollQuestion = Boolean(currentQ && isPollQuestionType(currentQ.type));
+  const isWordCloudQ = currentQ?.type === "word_cloud";
+  const isOpenTextQ = currentQ?.type === "open_text";
+  const isRatingQ = currentQ?.type === "rating";
+  const isTFQ = Boolean(currentQ && isTrueFalseQuestion(currentQ));
+  const ratingScale = currentQ ? getRatingScaleMax(currentQ) : 5;
+  const isPollReveal = Boolean(
+    reveal && (isPollQuestionType(reveal.questionType) || isPollQuestion)
+  );
+  const isLocked =
+    state.phase === "question" &&
+    (state.lockedOption !== null || Boolean(state.lockedText));
+
+  const handleTextSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!state || state.phase !== "question" || !state.currentQuestion || isLocked) return;
+    const maxLen = state.currentQuestion.type === "word_cloud" ? 25 : 200;
+    const cleaned = textInput.trim().replace(/\s+/g, " ").slice(0, maxLen);
+    if (!cleaned) return;
+    setState((prev) => (prev ? { ...prev, lockedOption: -1, lockedText: cleaned } : prev));
+    send({
+      type: "SUBMIT_TEXT",
+      questionId: state.currentQuestion.id,
+      text: cleaned,
+    });
+  };
   const showReactionsBar =
     state.phase === "lobby" ||
     state.phase === "reveal" ||
@@ -472,30 +502,63 @@ export function PlayPage() {
                   <Lock className="h-8 w-8" />
                 </div>
                 <h2 className="text-2xl font-extrabold text-slate-900">
-                  {isPollQuestion ? "Vote Submitted!" : "Answer Saved"}
+                  {isPollQuestion ? "Response Submitted!" : "Answer Saved"}
                 </h2>
                 <p className="mt-2 text-sm text-slate-600">
-                  {isPollQuestion ? "You voted for " : "You selected "}
-                  <span
-                    className={`font-bold ${
-                      isPollQuestion ? "text-teal-600" : "text-indigo-600"
-                    }`}
-                  >
-                    Option {OPTION_STYLES[state.lockedOption ?? 0]?.label}
-                  </span>
+                  {state.lockedText ? (
+                    <>
+                      You submitted{" "}
+                      <span className="font-bold text-teal-600">&ldquo;{state.lockedText}&rdquo;</span>
+                    </>
+                  ) : isRatingQ && state.lockedOption !== null ? (
+                    <>
+                      You rated{" "}
+                      <span className="font-bold text-amber-600">
+                        {state.lockedOption + 1} / {ratingScale}
+                      </span>
+                    </>
+                  ) : isTFQ && state.lockedOption !== null ? (
+                    <>
+                      You selected{" "}
+                      <span
+                        className={`font-bold ${
+                          state.lockedOption === 0 ? "text-emerald-600" : "text-rose-600"
+                        }`}
+                      >
+                        {state.lockedOption === 0 ? "True" : "False"}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      {isPollQuestion ? "You voted for " : "You selected "}
+                      <span
+                        className={`font-bold ${
+                          isPollQuestion ? "text-teal-600" : "text-indigo-600"
+                        }`}
+                      >
+                        Option {OPTION_STYLES[state.lockedOption ?? 0]?.label}
+                      </span>
+                    </>
+                  )}
                 </p>
                 <p className="mt-4 text-xs font-medium text-slate-500">
                   {isPollQuestion
-                    ? `Poll results show when timer ends (${countdown.remainingSec}s)`
+                    ? `Results show when timer ends (${countdown.remainingSec}s)`
                     : `Result shows when timer ends (${countdown.remainingSec}s)`}
                 </p>
               </div>
             ) : (
               <>
                 <div className="rounded-2xl border border-slate-200 bg-white p-5 text-center shadow-sm">
-                  {state.currentQuestion.type === "poll" && (
+                  {isPollQuestion && (
                     <div className="mb-2 inline-flex rounded-full bg-teal-50 px-3 py-0.5 text-[11px] font-bold uppercase tracking-wider text-teal-700">
-                      Live Poll • No right answer
+                      {isWordCloudQ
+                        ? "Word Cloud • Anonymous"
+                        : isOpenTextQ
+                          ? "Open Text • Anonymous"
+                          : isRatingQ
+                            ? `Rating 1–${ratingScale} • Anonymous`
+                            : "Live Poll • No right answer"}
                     </div>
                   )}
                   <h2 className="text-lg font-bold leading-snug text-slate-900 sm:text-xl">
@@ -503,6 +566,79 @@ export function PlayPage() {
                   </h2>
                 </div>
 
+                {isWordCloudQ || isOpenTextQ ? (
+                  <form onSubmit={handleTextSubmit} className="flex flex-1 flex-col justify-center gap-3">
+                    {isWordCloudQ ? (
+                      <input
+                        type="text"
+                        maxLength={25}
+                        required
+                        autoFocus
+                        value={textInput}
+                        onChange={(e) => setTextInput(e.target.value)}
+                        placeholder="Type 1–2 words..."
+                        className="w-full rounded-2xl border-2 border-violet-300 bg-white px-4 py-4 text-center text-xl font-bold text-slate-900 placeholder:text-slate-400 focus:border-violet-500 focus:outline-none focus:ring-4 focus:ring-violet-100"
+                      />
+                    ) : (
+                      <textarea
+                        rows={4}
+                        maxLength={200}
+                        required
+                        autoFocus
+                        value={textInput}
+                        onChange={(e) => setTextInput(e.target.value)}
+                        placeholder="Type your response..."
+                        className="w-full resize-none rounded-2xl border-2 border-sky-300 bg-white px-4 py-3.5 text-base font-medium text-slate-900 placeholder:text-slate-400 focus:border-sky-500 focus:outline-none focus:ring-4 focus:ring-sky-100"
+                      />
+                    )}
+                    <div className="text-right text-xs font-medium text-slate-400">
+                      {textInput.length} / {isWordCloudQ ? 25 : 200}
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={!textInput.trim()}
+                      className="w-full cursor-pointer rounded-2xl bg-teal-600 py-4 text-base font-extrabold text-white shadow-sm transition hover:bg-teal-700 active:scale-[0.98] disabled:opacity-50"
+                    >
+                      Submit
+                    </button>
+                  </form>
+                ) : isRatingQ ? (
+                  <div
+                    className={`grid flex-1 content-center gap-3 ${
+                      ratingScale === 5 ? "grid-cols-5" : "grid-cols-5"
+                    }`}
+                  >
+                    {Array.from({ length: ratingScale }, (_, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => handleAnswer(idx)}
+                        className="flex h-16 cursor-pointer items-center justify-center rounded-2xl border-2 border-amber-200 bg-white text-2xl font-black text-slate-900 shadow-sm transition hover:border-amber-400 hover:bg-amber-50 active:scale-95"
+                      >
+                        {idx + 1}
+                      </button>
+                    ))}
+                  </div>
+                ) : isTFQ ? (
+                  <div className="grid flex-1 grid-cols-1 gap-4 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={() => handleAnswer(0)}
+                      className="flex min-h-[120px] cursor-pointer flex-col items-center justify-center rounded-3xl bg-gradient-to-br from-emerald-500 to-teal-500 p-6 text-white shadow-lg transition hover:from-emerald-600 hover:to-teal-600 active:scale-[0.97]"
+                    >
+                      <span className="text-4xl font-black">✓</span>
+                      <span className="mt-1 text-2xl font-black">True</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleAnswer(1)}
+                      className="flex min-h-[120px] cursor-pointer flex-col items-center justify-center rounded-3xl bg-gradient-to-br from-rose-500 to-red-500 p-6 text-white shadow-lg transition hover:from-rose-600 hover:to-red-600 active:scale-[0.97]"
+                    >
+                      <span className="text-4xl font-black">✗</span>
+                      <span className="mt-1 text-2xl font-black">False</span>
+                    </button>
+                  </div>
+                ) : (
                 <div className="grid flex-1 grid-cols-1 gap-3 sm:grid-cols-2">
                   {state.currentQuestion.options.map((opt, idx) => {
                     const style = OPTION_STYLES[idx] ?? OPTION_STYLES[0];
@@ -523,6 +659,7 @@ export function PlayPage() {
                     );
                   })}
                 </div>
+                )}
               </>
             )}
           </div>
@@ -532,14 +669,27 @@ export function PlayPage() {
           <div className="animate-pop-in mx-auto flex w-full max-w-lg flex-1 flex-col items-center justify-center rounded-3xl bg-teal-600 p-7 text-center text-white shadow-lg">
             <CheckCircle2 className="mb-3 h-16 w-16" />
             <h1 className="text-3xl font-black tracking-tight">
-              {reveal.selectedOption === null ? "Voting Closed" : "Thanks for Voting!"}
+              {reveal.selectedOption === null && !reveal.submittedText
+                ? "Voting Closed"
+                : "Thanks for Responding!"}
             </h1>
-            {reveal.selectedOption !== null && (
+            {reveal.submittedText ? (
+              <p className="mt-2 text-sm font-semibold text-teal-50">
+                You submitted: &ldquo;{reveal.submittedText}&rdquo;
+              </p>
+            ) : reveal.questionType === "rating" && reveal.selectedOption !== null ? (
+              <p className="mt-2 text-sm font-semibold text-teal-50">
+                You rated {reveal.selectedOption + 1} / {ratingScale}
+                {reveal.averageRating !== undefined
+                  ? ` • Average: ${reveal.averageRating.toFixed(1)}`
+                  : ""}
+              </p>
+            ) : reveal.selectedOption !== null && reveal.selectedOption >= 0 ? (
               <p className="mt-2 text-sm font-semibold text-teal-50">
                 Your response has been recorded (Option {OPTION_STYLES[reveal.selectedOption]?.label})
               </p>
-            )}
-            {reveal.counts && state.currentQuestion && (
+            ) : null}
+            {reveal.questionType === "poll" && reveal.counts && state.currentQuestion && (
               <div className="mt-6 w-full space-y-2.5 text-left">
                 {state.currentQuestion.options.map((opt, idx) => {
                   const count = reveal.counts?.[idx] ?? 0;

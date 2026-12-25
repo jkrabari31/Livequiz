@@ -2,6 +2,8 @@ import { DurableObject } from "cloudflare:workers";
 import {
   REACTION_EMOJIS,
   calculateScore,
+  getRatingScaleMax,
+  isPollQuestionType,
   isValidPlayerName,
   sanitizePlayerName,
   toPublicQuestion,
@@ -18,6 +20,7 @@ import {
   type RevealData,
   type RoomPhase,
   type ServerToClientMessage,
+  type WordCountEntry,
 } from "@panquiz/shared";
 import type { Env, SocketAttachment } from "./types";
 
@@ -34,6 +37,7 @@ interface StoredPlayer {
 
 interface AnswerRecord {
   optionIndex: number;
+  text?: string;
   answeredAt: number;
 }
 
@@ -41,6 +45,7 @@ interface PersistedRoomState {
   initialized: boolean;
   code: string;
   sessionId: string;
+  ownerId?: string | null;
   quizId: string | null;
   quizTitle: string;
   hostToken: string;
@@ -106,6 +111,7 @@ export class QuizRoom extends DurableObject<Env> {
       const body = (await request.json()) as {
         code: string;
         hostToken: string;
+        ownerId?: string | null;
         quiz: Quiz;
       };
       const existing = await this.ensureLoaded();
@@ -117,6 +123,7 @@ export class QuizRoom extends DurableObject<Env> {
         initialized: true,
         code: body.code,
         sessionId: crypto.randomUUID(),
+        ownerId: body.ownerId ?? null,
         quizId: body.quiz.id,
         quizTitle: body.quiz.title,
         hostToken: body.hostToken,
@@ -371,6 +378,56 @@ export class QuizRoom extends DurableObject<Env> {
         return;
       }
 
+      if (msg.type === "SUBMIT_TEXT") {
+        if (room.phase !== "question") return;
+        const currentQ = room.questions[room.questionIndex];
+        if (!currentQ || msg.questionId !== currentQ.id) return;
+        if (currentQ.type !== "word_cloud" && currentQ.type !== "open_text") return;
+        if (room.endTime && Date.now() > room.endTime + 250) return;
+        if (room.currentAnswers[attachment.playerId]) return;
+
+        const maxLen = currentQ.type === "word_cloud" ? 25 : 200;
+        const cleaned = (msg.text ?? "").trim().replace(/\s+/g, " ").slice(0, maxLen);
+        if (!cleaned) return;
+
+        const now = Date.now();
+        room.currentAnswers[attachment.playerId] = {
+          optionIndex: -1,
+          text: cleaned,
+          answeredAt: Math.min(now, room.endTime ?? now),
+        };
+        this.scheduleSave();
+
+        this.send(ws, {
+          type: "ANSWER_LOCKED",
+          questionId: currentQ.id,
+          optionIndex: -1,
+          text: cleaned,
+        });
+
+        this.scheduleHostProgress(room);
+
+        const connectedPlayerIds = this.getConnectedPlayerIds();
+        if (connectedPlayerIds.size > 0) {
+          let allAnswered = true;
+          for (const pid of connectedPlayerIds) {
+            if (!room.currentAnswers[pid]) {
+              allAnswered = false;
+              break;
+            }
+          }
+          if (allAnswered && this.earlyRevealTimer === null) {
+            this.earlyRevealTimer = setTimeout(() => {
+              this.earlyRevealTimer = null;
+              if (this.room && this.room.phase === "question") {
+                void this.revealCurrentQuestion(this.room);
+              }
+            }, 450) as unknown as number;
+          }
+        }
+        return;
+      }
+
       if (msg.type === "SUBMIT_ANSWER") {
         if (room.phase !== "question") return;
         const currentQ = room.questions[room.questionIndex];
@@ -516,10 +573,13 @@ export class QuizRoom extends DurableObject<Env> {
     const q = room.questions[room.questionIndex];
     if (!q) return;
 
-    const isPoll = q.type === "poll";
+    const isPoll = isPollQuestionType(q.type);
+    const isWordCloud = q.type === "word_cloud";
+    const isOpenText = q.type === "open_text";
+    const isRating = q.type === "rating";
     const startedAt = room.startedAt ?? Date.now();
     const endTime = room.endTime ?? startedAt + q.timeLimitSec * 1000;
-    const counts = new Array(q.options.length).fill(0) as number[];
+    const counts = new Array(Math.max(0, q.options.length)).fill(0) as number[];
     let totalAnswered = 0;
 
     // Reset lastDelta for everyone before grading this question
@@ -535,7 +595,7 @@ export class QuizRoom extends DurableObject<Env> {
         continue;
       }
       totalAnswered++;
-      if (ans.optionIndex >= 0 && ans.optionIndex < counts.length) {
+      if (!isWordCloud && !isOpenText && ans.optionIndex >= 0 && ans.optionIndex < counts.length) {
         counts[ans.optionIndex]++;
       }
       if (isPoll) {
@@ -555,6 +615,19 @@ export class QuizRoom extends DurableObject<Env> {
       }
     }
 
+    const wordCounts = isWordCloud ? this.computeWordCounts(room) : undefined;
+    const textResponses = isOpenText ? this.computeTextResponses(room) : undefined;
+    let averageRating: number | undefined;
+    if (isRating) {
+      let sum = 0;
+      let total = 0;
+      counts.forEach((c, idx) => {
+        sum += c * (idx + 1);
+        total += c;
+      });
+      averageRating = total > 0 ? Math.round((sum / total) * 10) / 10 : 0;
+    }
+
     const totalPlayers = Object.keys(room.players).length;
     const correctCount = isPoll ? 0 : (counts[q.correctAnswer] ?? 0);
     const correctPct =
@@ -568,12 +641,15 @@ export class QuizRoom extends DurableObject<Env> {
 
     const reveal: RevealData = {
       questionId: q.id,
-      questionType: isPoll ? "poll" : "mcq",
+      questionType: q.type,
       correctOption: isPoll ? -1 : q.correctAnswer,
       counts,
       totalAnswered,
       totalPlayers,
       correctPct,
+      ...(wordCounts ? { wordCounts } : {}),
+      ...(textResponses ? { textResponses } : {}),
+      ...(averageRating !== undefined ? { averageRating } : {}),
     };
 
     room.phase = "reveal";
@@ -584,10 +660,14 @@ export class QuizRoom extends DurableObject<Env> {
       const existingIdx = summaries.findIndex((s) => s.questionId === q.id);
       const summary: PollSummary = {
         questionId: q.id,
+        questionType: q.type,
         prompt: q.prompt,
         options: q.options,
         counts,
         totalVotes: totalAnswered,
+        ...(wordCounts ? { wordCounts } : {}),
+        ...(textResponses ? { textResponses } : {}),
+        ...(averageRating !== undefined ? { averageRating, scaleMax: getRatingScaleMax(q) } : {}),
       };
       if (existingIdx >= 0) {
         summaries[existingIdx] = summary;
@@ -603,7 +683,7 @@ export class QuizRoom extends DurableObject<Env> {
       const isCorrect = !isPoll && ans ? ans.optionIndex === q.correctAnswer : false;
       player.lastReveal = {
         questionId: q.id,
-        questionType: isPoll ? "poll" : "mcq",
+        questionType: q.type,
         selectedOption: ans ? ans.optionIndex : null,
         correctOption: isPoll ? -1 : q.correctAnswer,
         isCorrect,
@@ -612,7 +692,15 @@ export class QuizRoom extends DurableObject<Env> {
         rank: rankMap.get(player.id) ?? totalPlayers,
         totalPlayers,
         streak: player.streak,
-        ...(isPoll ? { counts, totalAnswered } : {}),
+        ...(isPoll
+          ? {
+              counts,
+              totalAnswered,
+              ...(ans?.text ? { submittedText: ans.text } : {}),
+              ...(wordCounts ? { wordCounts: wordCounts.slice(0, 20) } : {}),
+              ...(averageRating !== undefined ? { averageRating } : {}),
+            }
+          : {}),
       };
     }
 
@@ -651,22 +739,30 @@ export class QuizRoom extends DurableObject<Env> {
     room.phase = "ended";
     room.finalStandings = standings;
 
+    const isPollOnly =
+      room.questions.length > 0 && room.questions.every((q) => isPollQuestionType(q.type));
+    const pollSummaries = room.pollSummaries ?? [];
+
     // Persist session summary to D1 once
     if (!room.resultsSaved) {
       room.resultsSaved = true;
       try {
+        const resultsPayload = isPollOnly
+          ? JSON.stringify({ kind: "poll", pollSummaries })
+          : JSON.stringify(standings);
         await this.env.DB.prepare(
-          `INSERT INTO sessions (id, quiz_id, quiz_title, room_code, player_count, question_count, results_json, started_at, ended_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO sessions (id, owner_id, quiz_id, quiz_title, room_code, player_count, question_count, results_json, started_at, ended_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
           .bind(
             room.sessionId,
+            room.ownerId ?? null,
             room.quizId,
             room.quizTitle,
             room.code,
             standings.length,
             room.questions.length,
-            JSON.stringify(standings),
+            resultsPayload,
             room.sessionStartedAt,
             Date.now()
           )
@@ -682,10 +778,6 @@ export class QuizRoom extends DurableObject<Env> {
     for (const entry of standings) {
       rankMap.set(entry.playerId, entry.rank);
     }
-
-    const isPollOnly =
-      room.questions.length > 0 && room.questions.every((q) => q.type === "poll");
-    const pollSummaries = room.pollSummaries ?? [];
 
     for (const ws of this.ctx.getWebSockets()) {
       const a = ws.deserializeAttachment() as SocketAttachment | null;
@@ -729,7 +821,14 @@ export class QuizRoom extends DurableObject<Env> {
     const totalPlayers = Object.keys(room.players).length;
     const connectedCount = this.getConnectedPlayerIds().size;
     const answeredCount = Object.keys(room.currentAnswers).length;
-    const liveCounts = room.showLiveBars && q ? this.computeCurrentCounts(room, q.options.length) : null;
+    const isWordCloud = q?.type === "word_cloud";
+    const isOpenText = q?.type === "open_text";
+    const liveCounts =
+      room.showLiveBars && q && !isWordCloud && !isOpenText
+        ? this.computeCurrentCounts(room, q.options.length)
+        : null;
+    const liveWords = room.showLiveBars && isWordCloud ? this.computeWordCounts(room) : null;
+    const liveTexts = room.showLiveBars && isOpenText ? this.computeTextResponses(room) : null;
 
     this.sendToHosts({
       type: "PROGRESS",
@@ -737,7 +836,31 @@ export class QuizRoom extends DurableObject<Env> {
       totalPlayers,
       connectedCount,
       liveCounts,
+      liveWords,
+      liveTexts,
     });
+  }
+
+  private computeWordCounts(room: PersistedRoomState): WordCountEntry[] {
+    const freq = new Map<string, number>();
+    for (const ans of Object.values(room.currentAnswers)) {
+      if (!ans.text) continue;
+      const key = ans.text.trim().toLowerCase().replace(/\s+/g, " ");
+      if (!key) continue;
+      freq.set(key, (freq.get(key) ?? 0) + 1);
+    }
+    return Array.from(freq.entries())
+      .map(([word, count]) => ({ word, count }))
+      .sort((a, b) => b.count - a.count || a.word.localeCompare(b.word))
+      .slice(0, 60);
+  }
+
+  private computeTextResponses(room: PersistedRoomState): string[] {
+    return Object.values(room.currentAnswers)
+      .filter((ans) => Boolean(ans.text && ans.text.trim()))
+      .sort((a, b) => b.answeredAt - a.answeredAt)
+      .slice(0, 200)
+      .map((ans) => ans.text!.trim());
   }
 
   private computeCurrentCounts(room: PersistedRoomState, optionLen: number): number[] {
@@ -803,12 +926,24 @@ export class QuizRoom extends DurableObject<Env> {
     const q = room.questionIndex >= 0 ? room.questions[room.questionIndex] ?? null : null;
     const { players, connectedCount } = this.buildPlayerSummaries(room);
     const liveCounts =
-      room.phase === "question" && room.showLiveBars && q
+      room.phase === "question" &&
+      room.showLiveBars &&
+      q &&
+      q.type !== "word_cloud" &&
+      q.type !== "open_text"
         ? this.computeCurrentCounts(room, q.options.length)
+        : null;
+    const liveWords =
+      room.phase === "question" && room.showLiveBars && q?.type === "word_cloud"
+        ? this.computeWordCounts(room)
+        : null;
+    const liveTexts =
+      room.phase === "question" && room.showLiveBars && q?.type === "open_text"
+        ? this.computeTextResponses(room)
         : null;
 
     const isPollOnly =
-      room.questions.length > 0 && room.questions.every((q) => q.type === "poll");
+      room.questions.length > 0 && room.questions.every((item) => isPollQuestionType(item.type));
 
     return {
       code: room.code,
@@ -827,6 +962,8 @@ export class QuizRoom extends DurableObject<Env> {
       connectedCount,
       showLiveBars: room.showLiveBars,
       liveCounts,
+      liveWords,
+      liveTexts,
       reveal: room.reveal,
       leaderboard: this.computeLeaderboard(room).slice(0, 10),
       finalStandings: room.finalStandings,
@@ -838,10 +975,12 @@ export class QuizRoom extends DurableObject<Env> {
     const q = room.questionIndex >= 0 ? room.questions[room.questionIndex] ?? null : null;
     const leaderboard = this.computeLeaderboard(room);
     const rank = leaderboard.find((e) => e.playerId === player.id)?.rank ?? leaderboard.length;
-    const locked = room.currentAnswers[player.id]?.optionIndex ?? null;
+    const lockedRecord = room.currentAnswers[player.id];
+    const locked = lockedRecord ? lockedRecord.optionIndex : null;
+    const lockedText = lockedRecord?.text ?? null;
 
     const isPollOnly =
-      room.questions.length > 0 && room.questions.every((q) => q.type === "poll");
+      room.questions.length > 0 && room.questions.every((item) => isPollQuestionType(item.type));
 
     return {
       code: room.code,
@@ -863,6 +1002,7 @@ export class QuizRoom extends DurableObject<Env> {
       endTime: room.endTime,
       serverTime: Date.now(),
       lockedOption: locked,
+      lockedText,
       lastReveal: player.lastReveal,
     };
   }

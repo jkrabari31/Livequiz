@@ -12,22 +12,70 @@ import {
   Award,
   Upload,
   Download,
+  Cloud,
+  MessageSquare,
+  Star,
+  BarChart2,
+  ToggleLeft,
 } from "lucide-react";
-import { validateQuizInput, type QuestionType, type QuizQuestion } from "@panquiz/shared";
+import {
+  getRatingScaleMax,
+  isPollQuestionType,
+  isTrueFalseQuestion,
+  validateQuizInput,
+  type QuestionType,
+  type QuizQuestion,
+} from "@panquiz/shared";
 import { api } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
 import { downloadSampleQuizCsv, parseQuestionsCsv } from "../lib/csv";
 import { OPTION_STYLES, saveHostToken } from "../lib/constants";
 
-function makeEmptyQuestion(index: number, mode: QuestionType): QuizQuestion {
+function makeEmptyQuestion(index: number, type: QuestionType): QuizQuestion {
+  if (type === "word_cloud" || type === "open_text") {
+    return {
+      id: `q-${Date.now()}-${index}`,
+      type,
+      prompt: "",
+      options: [],
+      correctAnswer: -1,
+      timeLimitSec: 30,
+      points: 1000,
+    };
+  }
+  if (type === "rating") {
+    return {
+      id: `q-${Date.now()}-${index}`,
+      type: "rating",
+      prompt: "",
+      options: ["1", "2", "3", "4", "5"],
+      correctAnswer: -1,
+      timeLimitSec: 20,
+      points: 1000,
+      config: { scaleMax: 5 },
+    };
+  }
   return {
     id: `q-${Date.now()}-${index}`,
-    type: mode,
+    type,
     prompt: "",
     options: ["", "", "", ""],
-    correctAnswer: mode === "poll" ? -1 : 0,
+    correctAnswer: type === "poll" ? -1 : 0,
     timeLimitSec: 15,
     points: 1000,
+  };
+}
+
+function makeTrueFalseQuestion(index: number, timeLimitSec: number, points: number): QuizQuestion {
+  return {
+    id: `q-${Date.now()}-${index}`,
+    type: "mcq",
+    prompt: "",
+    options: ["True", "False"],
+    correctAnswer: 0,
+    timeLimitSec,
+    points,
+    config: { subtype: "true_false" },
   };
 }
 
@@ -117,7 +165,7 @@ export function QuizEditorPage({ mode = "mcq" }: { mode?: QuestionType }) {
       .then(({ quiz }) => {
         if (cancelled) return;
         const detectedPoll =
-          quiz.questions.length > 0 && quiz.questions.every((q) => q.type === "poll");
+          quiz.questions.length > 0 && quiz.questions.every((q) => isPollQuestionType(q.type));
         setEditorMode(detectedPoll ? "poll" : "mcq");
         setTitle(quiz.title);
         setDescription(quiz.description);
@@ -183,13 +231,20 @@ export function QuizEditorPage({ mode = "mcq" }: { mode?: QuestionType }) {
   };
 
   const saveQuiz = async (launchAfter: boolean) => {
-    const syncedQuestions = questions.map((q) => ({
-      ...q,
-      type: editorMode,
-      correctAnswer: isPollMode ? -1 : q.correctAnswer >= 0 ? q.correctAnswer : 0,
-      timeLimitSec: globalTimeLimitSec,
-      points: globalPoints,
-    }));
+    const syncedQuestions = questions.map((q) => {
+      const qType: QuestionType = isPollMode
+        ? isPollQuestionType(q.type)
+          ? q.type
+          : "poll"
+        : "mcq";
+      return {
+        ...q,
+        type: qType,
+        correctAnswer: isPollMode ? -1 : q.correctAnswer >= 0 ? q.correctAnswer : 0,
+        timeLimitSec: globalTimeLimitSec,
+        points: globalPoints,
+      };
+    });
     const payload = { title, description, questions: syncedQuestions };
     const validationError = validateQuizInput(payload);
     if (validationError) {
@@ -419,134 +474,337 @@ export function QuizEditorPage({ mode = "mcq" }: { mode?: QuestionType }) {
             </div>
           </div>
 
-          {questions.map((q, qIdx) => (
-            <div
-              key={q.id}
-              className="animate-pop-in space-y-4 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm"
-            >
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <span
-                    className={`flex h-7 w-7 items-center justify-center rounded-lg text-xs font-bold text-white ${isPollMode ? "bg-teal-600" : "bg-indigo-600"
-                      }`}
-                  >
-                    {qIdx + 1}
-                  </span>
-                  <span className="text-sm font-bold text-slate-900">
-                    {isPollMode ? `Poll ${qIdx + 1}` : `Question ${qIdx + 1}`}
-                  </span>
+          {questions.map((q, qIdx) => {
+            const isTF = isTrueFalseQuestion(q);
+            const isWordCloud = q.type === "word_cloud";
+            const isOpenText = q.type === "open_text";
+            const isRating = q.type === "rating";
+            const scaleMax = getRatingScaleMax(q);
+
+            const badgeLabel = isTF
+              ? "True / False"
+              : isWordCloud
+                ? "Word Cloud"
+                : isOpenText
+                  ? "Open Text"
+                  : isRating
+                    ? `Rating 1–${scaleMax}`
+                    : isPollMode
+                      ? "Choice Poll"
+                      : "MCQ";
+
+            return (
+              <div
+                key={q.id}
+                className="animate-pop-in space-y-4 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm"
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <span
+                      className={`flex h-7 w-7 items-center justify-center rounded-lg text-xs font-bold text-white ${isPollMode ? "bg-teal-600" : isTF ? "bg-emerald-600" : "bg-indigo-600"
+                        }`}
+                    >
+                      {qIdx + 1}
+                    </span>
+                    <span className="text-sm font-bold text-slate-900">
+                      {isPollMode ? `Poll ${qIdx + 1}` : `Question ${qIdx + 1}`}
+                    </span>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${isTF
+                        ? "bg-emerald-50 text-emerald-700"
+                        : isWordCloud
+                          ? "bg-violet-50 text-violet-700"
+                          : isOpenText
+                            ? "bg-sky-50 text-sky-700"
+                            : isRating
+                              ? "bg-amber-50 text-amber-700"
+                              : isPollMode
+                                ? "bg-teal-50 text-teal-700"
+                                : "bg-indigo-50 text-indigo-700"
+                        }`}
+                    >
+                      {badgeLabel}
+                    </span>
+                  </div>
+
+                  {questions.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setQuestions((prev) => prev.filter((_, i) => i !== qIdx))}
+                      className="cursor-pointer rounded-xl p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
+                      title={isPollMode ? "Delete poll" : "Delete question"}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  )}
                 </div>
 
-                {questions.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={() => setQuestions((prev) => prev.filter((_, i) => i !== qIdx))}
-                    className="cursor-pointer rounded-xl p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
-                    title={isPollMode ? "Delete poll" : "Delete question"}
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                )}
-              </div>
+                <textarea
+                  rows={2}
+                  value={q.prompt}
+                  onChange={(e) => updateQuestion(qIdx, { prompt: e.target.value })}
+                  placeholder={
+                    isTF
+                      ? "Type a True / False statement..."
+                      : isWordCloud
+                        ? "e.g., In one word, how do you feel today?"
+                        : isOpenText
+                          ? "e.g., What topic should we cover next?"
+                          : isRating
+                            ? "e.g., How would you rate today's session?"
+                            : isPollMode
+                              ? "Type your poll question here..."
+                              : "Type your question here..."
+                  }
+                  className="w-full resize-none rounded-2xl border border-slate-300 bg-white px-4 py-3 text-base font-medium text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-4 focus:ring-indigo-100"
+                />
 
-              <textarea
-                rows={2}
-                value={q.prompt}
-                onChange={(e) => updateQuestion(qIdx, { prompt: e.target.value })}
-                placeholder={isPollMode ? "Type your poll question here..." : "Type your question here..."}
-                className="w-full resize-none rounded-2xl border border-slate-300 bg-white px-4 py-3 text-base font-medium text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-4 focus:ring-indigo-100"
-              />
-
-              <div className="space-y-2.5">
-                <div className="text-xs font-medium text-slate-500">
-                  {isPollMode
-                    ? "Options for audience voting (no right answer)"
-                    : "Select the checkmark next to the correct answer"}
-                </div>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  {q.options.map((opt, optIdx) => {
-                    const style = OPTION_STYLES[optIdx] ?? OPTION_STYLES[0];
-                    const isCorrect = !isPollMode && q.correctAnswer === optIdx;
-                    return (
-                      <div
-                        key={optIdx}
-                        className={`flex items-center gap-2 rounded-2xl border p-2 transition ${isCorrect
-                          ? "border-emerald-400 bg-emerald-50 ring-2 ring-emerald-200"
-                          : "border-slate-200 bg-slate-50"
+                {/* True / False Selector */}
+                {isTF && (
+                  <div className="space-y-2">
+                    <div className="text-xs font-medium text-slate-500">
+                      Click the correct answer
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                      <button
+                        type="button"
+                        onClick={() => updateQuestion(qIdx, { correctAnswer: 0 })}
+                        className={`flex cursor-pointer items-center justify-center gap-2 rounded-2xl border-2 py-4 text-base font-extrabold transition ${q.correctAnswer === 0
+                          ? "border-emerald-500 bg-emerald-500 text-white shadow-md shadow-emerald-200"
+                          : "border-emerald-200 bg-emerald-50/60 text-emerald-700 hover:bg-emerald-100"
                           }`}
                       >
-                        {!isPollMode && (
-                          <button
-                            type="button"
-                            onClick={() => updateQuestion(qIdx, { correctAnswer: optIdx })}
-                            title="Mark as correct"
-                            className={`flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl transition ${isCorrect
-                              ? "bg-emerald-600 text-white"
-                              : "bg-white text-slate-400 ring-1 ring-slate-200 hover:text-slate-700"
+                        <CheckCircle2 className="h-5 w-5" />
+                        True
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateQuestion(qIdx, { correctAnswer: 1 })}
+                        className={`flex cursor-pointer items-center justify-center gap-2 rounded-2xl border-2 py-4 text-base font-extrabold transition ${q.correctAnswer === 1
+                          ? "border-rose-500 bg-rose-500 text-white shadow-md shadow-rose-200"
+                          : "border-rose-200 bg-rose-50/60 text-rose-700 hover:bg-rose-100"
+                          }`}
+                      >
+                        <CheckCircle2 className="h-5 w-5" />
+                        False
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Word Cloud Info */}
+                {isWordCloud && (
+                  <div className="flex items-center gap-3 rounded-2xl border border-violet-200 bg-violet-50/60 px-4 py-3 text-xs font-medium text-violet-800">
+                    <Cloud className="h-5 w-5 shrink-0 text-violet-600" />
+                    <span>
+                      Audience types 1–2 short words (max 25 chars). Popular words automatically grow bigger live on your screen.
+                    </span>
+                  </div>
+                )}
+
+                {/* Open Text Info */}
+                {isOpenText && (
+                  <div className="flex items-center gap-3 rounded-2xl border border-sky-200 bg-sky-50/60 px-4 py-3 text-xs font-medium text-sky-800">
+                    <MessageSquare className="h-5 w-5 shrink-0 text-sky-600" />
+                    <span>
+                      Audience submits a short anonymous answer (max 200 chars). Responses appear live as cards.
+                    </span>
+                  </div>
+                )}
+
+                {/* Rating Scale Selector (1–5 or 1–10) */}
+                {isRating && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/60 px-4 py-3">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-amber-800">
+                      <Star className="h-4 w-4 fill-amber-400 text-amber-500" />
+                      Choose rating scale:
+                    </div>
+                    <div className="inline-flex rounded-xl border border-amber-200 bg-white p-1 text-xs font-bold">
+                      {([5, 10] as const).map((max) => (
+                        <button
+                          key={max}
+                          type="button"
+                          onClick={() =>
+                            updateQuestion(qIdx, {
+                              options: Array.from({ length: max }, (_, idx) => String(idx + 1)),
+                              config: { ...q.config, scaleMax: max },
+                            })
+                          }
+                          className={`cursor-pointer rounded-lg px-3 py-1 transition ${scaleMax === max
+                            ? "bg-amber-500 text-white shadow-xs"
+                            : "text-slate-600 hover:text-slate-900"
+                            }`}
+                        >
+                          1 – {max}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Standard MCQ / Choice Poll Options */}
+                {!isTF && !isWordCloud && !isOpenText && !isRating && (
+                  <div className="space-y-2.5">
+                    <div className="text-xs font-medium text-slate-500">
+                      {isPollMode
+                        ? "Options for audience voting (no right answer)"
+                        : "Select the checkmark next to the correct answer"}
+                    </div>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      {q.options.map((opt, optIdx) => {
+                        const style = OPTION_STYLES[optIdx] ?? OPTION_STYLES[0];
+                        const isCorrect = !isPollMode && q.correctAnswer === optIdx;
+                        return (
+                          <div
+                            key={optIdx}
+                            className={`flex items-center gap-2 rounded-2xl border p-2 transition ${isCorrect
+                              ? "border-emerald-400 bg-emerald-50 ring-2 ring-emerald-200"
+                              : "border-slate-200 bg-slate-50"
                               }`}
                           >
-                            <CheckCircle2 className="h-5 w-5" />
-                          </button>
-                        )}
-                        <span className={`rounded-md px-1.5 py-0.5 text-xs font-bold ${style.badge}`}>
-                          {style.label}
-                        </span>
-                        <input
-                          type="text"
-                          value={opt}
-                          onChange={(e) => updateOption(qIdx, optIdx, e.target.value)}
-                          placeholder={`Option ${style.label}`}
-                          className="min-w-0 flex-1 bg-transparent px-1 py-1 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none"
-                        />
-                        {q.options.length > 2 && (
-                          <button
-                            type="button"
-                            onClick={() => removeOption(qIdx, optIdx)}
-                            className="cursor-pointer p-1 text-slate-400 hover:text-rose-600"
-                            title="Remove option"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
+                            {!isPollMode && (
+                              <button
+                                type="button"
+                                onClick={() => updateQuestion(qIdx, { correctAnswer: optIdx })}
+                                title="Mark as correct"
+                                className={`flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl transition ${isCorrect
+                                  ? "bg-emerald-600 text-white"
+                                  : "bg-white text-slate-400 ring-1 ring-slate-200 hover:text-slate-700"
+                                  }`}
+                              >
+                                <CheckCircle2 className="h-5 w-5" />
+                              </button>
+                            )}
+                            <span className={`rounded-md px-1.5 py-0.5 text-xs font-bold ${style.badge}`}>
+                              {style.label}
+                            </span>
+                            <input
+                              type="text"
+                              value={opt}
+                              onChange={(e) => updateOption(qIdx, optIdx, e.target.value)}
+                              placeholder={`Option ${style.label}`}
+                              className="min-w-0 flex-1 bg-transparent px-1 py-1 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none"
+                            />
+                            {q.options.length > 2 && (
+                              <button
+                                type="button"
+                                onClick={() => removeOption(qIdx, optIdx)}
+                                className="cursor-pointer p-1 text-slate-400 hover:text-rose-600"
+                                title="Remove option"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
 
-                {q.options.length < 4 && (
-                  <button
-                    type="button"
-                    onClick={() => addOption(qIdx)}
-                    className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-indigo-600 hover:text-indigo-700"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    Add Option
-                  </button>
+                    {q.options.length < 4 && (
+                      <button
+                        type="button"
+                        onClick={() => addOption(qIdx)}
+                        className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-indigo-600 hover:text-indigo-700"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        Add Option
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
-            </div>
-          ))}
+            );
+          })}
 
-          <button
-            type="button"
-            onClick={() =>
-              setQuestions((prev) => [
-                ...prev,
-                {
-                  ...makeEmptyQuestion(prev.length + 1, editorMode),
-                  timeLimitSec: globalTimeLimitSec,
-                  points: globalPoints,
-                },
-              ])
-            }
-            className={`flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-slate-300 bg-white py-4 text-sm font-semibold text-slate-600 transition ${isPollMode
-              ? "hover:border-teal-400 hover:bg-teal-50/40 hover:text-teal-700"
-              : "hover:border-indigo-400 hover:bg-indigo-50/40 hover:text-indigo-700"
-              }`}
-          >
-            <Plus className="h-4 w-4" />
-            {isPollMode ? "Add Poll" : "Add Question"}
-          </button>
+          {isPollMode ? (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <button
+                type="button"
+                onClick={() =>
+                  setQuestions((prev) => [
+                    ...prev,
+                    { ...makeEmptyQuestion(prev.length + 1, "poll"), timeLimitSec: globalTimeLimitSec, points: globalPoints },
+                  ])
+                }
+                className="flex cursor-pointer items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed border-teal-300 bg-white py-3.5 text-xs font-bold text-teal-700 transition hover:border-teal-400 hover:bg-teal-50 sm:text-sm"
+              >
+                <BarChart2 className="h-4 w-4" />
+                Choice Poll
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setQuestions((prev) => [
+                    ...prev,
+                    { ...makeEmptyQuestion(prev.length + 1, "word_cloud"), timeLimitSec: globalTimeLimitSec, points: globalPoints },
+                  ])
+                }
+                className="flex cursor-pointer items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed border-violet-300 bg-white py-3.5 text-xs font-bold text-violet-700 transition hover:border-violet-400 hover:bg-violet-50 sm:text-sm"
+              >
+                <Cloud className="h-4 w-4" />
+                Word Cloud
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setQuestions((prev) => [
+                    ...prev,
+                    { ...makeEmptyQuestion(prev.length + 1, "open_text"), timeLimitSec: globalTimeLimitSec, points: globalPoints },
+                  ])
+                }
+                className="flex cursor-pointer items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed border-sky-300 bg-white py-3.5 text-xs font-bold text-sky-700 transition hover:border-sky-400 hover:bg-sky-50 sm:text-sm"
+              >
+                <MessageSquare className="h-4 w-4" />
+                Open Text
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setQuestions((prev) => [
+                    ...prev,
+                    { ...makeEmptyQuestion(prev.length + 1, "rating"), timeLimitSec: globalTimeLimitSec, points: globalPoints },
+                  ])
+                }
+                className="flex cursor-pointer items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed border-amber-300 bg-white py-3.5 text-xs font-bold text-amber-700 transition hover:border-amber-400 hover:bg-amber-50 sm:text-sm"
+              >
+                <Star className="h-4 w-4" />
+                Rating Scale
+              </button>
+            </div>
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() =>
+                  setQuestions((prev) => [
+                    ...prev,
+                    {
+                      ...makeEmptyQuestion(prev.length + 1, "mcq"),
+                      timeLimitSec: globalTimeLimitSec,
+                      points: globalPoints,
+                    },
+                  ])
+                }
+                className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-indigo-300 bg-white py-4 text-sm font-bold text-indigo-700 transition hover:border-indigo-400 hover:bg-indigo-50/60"
+              >
+                <Plus className="h-4 w-4" />
+                Add MCQ Question
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setQuestions((prev) => [
+                    ...prev,
+                    makeTrueFalseQuestion(prev.length + 1, globalTimeLimitSec, globalPoints),
+                  ])
+                }
+                className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-emerald-300 bg-white py-4 text-sm font-bold text-emerald-700 transition hover:border-emerald-400 hover:bg-emerald-50/60"
+              >
+                <ToggleLeft className="h-4 w-4" />
+                Add True / False
+              </button>
+            </div>
+          )}
         </form>
       </main>
     </div>
